@@ -147,7 +147,11 @@ export class SonarClient {
 
   constructor(options: SonarClientOptions = {}) {
     const configuredHost = options.hostUrl ?? process.env.SONAR_HOST_URL ?? DEFAULT_SONAR_HOST_URL;
-    this.hostUrl = configuredHost.replace(/\/+$/, "");
+    let end = configuredHost.length;
+    while (end > 0 && configuredHost[end - 1] === "/") {
+      end -= 1;
+    }
+    this.hostUrl = configuredHost.slice(0, end);
     this.token = options.token ?? process.env.SONAR_TOKEN;
     this.timeoutMs = options.timeoutMs ?? 15000;
     this.fetchImpl = options.fetchImpl ?? fetch;

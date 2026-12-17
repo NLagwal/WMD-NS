@@ -1,0 +1,12 @@
+{
+  "maxFiles": 5,
+  "maxDiffLines": 200,
+  "forbiddenPrefixes": [
+    "auth/",
+    ".github/workflows/",
+    ".env",
+    "tokwmd"
+  ],
+  "draftPrOnly": true,
+  "maxResumeRetries": 1
+}

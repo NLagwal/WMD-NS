@@ -3,16 +3,17 @@ import { dirname, join, resolve } from "node:path";
 import {
   AgentWorkflowRunner,
   OmegaRuntime,
+  ToolRegistry,
   defineWorkflow,
   tool,
   toolStep,
   workflowEdge,
 } from "@future-agi/omega-core";
 import type {
-  AgentWorkflow,
   AgentWorkflowCheckpoint,
   AgentWorkflowStreamEvent,
   JsonObject,
+  OmegaWorkflow,
   ToolDefinition,
 } from "@future-agi/omega-core";
 import { createOmniModel } from "../config/model.ts";
@@ -275,12 +276,13 @@ export function createNightshiftWorkflow(options: {
   timeoutSec: number;
   tirionBinary: string;
   state: WorkflowState;
-}): AgentWorkflow {
+}): OmegaWorkflow {
   const { repoRoot, projectKey, repo, dryRun, branch, pullRequest, policy, sonarClient, tirionWorker, timeoutSec, tirionBinary, state } = options;
 
   const ingestBacklogTool = tool({
     name: "ingest_backlog",
     description: "Fetch open SonarQube issues and security hotspots and build deterministic backlog items.",
+    inputSchema: { type: "object", additionalProperties: true },
     execute: async (): Promise<{ backlog: BacklogItem[] }> => {
       const sonarQuery = { branch, ...(pullRequest !== undefined ? { pullRequest } : {}) };
       const [issuesResponse, hotspotsResponse] = await Promise.all([
@@ -332,6 +334,7 @@ export function createNightshiftWorkflow(options: {
   const planPatchTool = tool({
     name: "plan_patch",
     description: "Evaluate policy guardrails for each backlog item and produce patch plans.",
+    inputSchema: { type: "object", additionalProperties: true },
     execute: async (): Promise<{ plans: PatchPlanItem[] }> => {
       const plans: PatchPlanItem[] = [];
       for (const item of state.backlog) {
@@ -360,6 +363,7 @@ export function createNightshiftWorkflow(options: {
   const executeFixTool = tool({
     name: "execute_fix",
     description: "Run headless Tirion worker for planned patches or record quarantine/dry-run outcomes.",
+    inputSchema: { type: "object", additionalProperties: true },
     execute: async (): Promise<{ outcomes: MorningReportTicket[] }> => {
       const outcomes: MorningReportTicket[] = [];
       for (const plan of state.plans) {
@@ -433,6 +437,7 @@ export function createNightshiftWorkflow(options: {
   const verifyGateTool = tool({
     name: "verify_gate",
     description: "Verify policy and worker constraints before compiling the morning report.",
+    inputSchema: { type: "object", additionalProperties: true },
     execute: async (): Promise<{ verified: boolean; tickets: MorningReportTicket[] }> => {
       const verifiedOutcomes: MorningReportTicket[] = state.outcomes.map((outcome) => {
         const decision = evaluatePatchPolicy(
@@ -456,6 +461,7 @@ export function createNightshiftWorkflow(options: {
   const compileMorningReportTool = tool({
     name: "compile_morning_report",
     description: "Compile the morning report JSON and Markdown from verified ticket outcomes.",
+    inputSchema: { type: "object", additionalProperties: true },
     execute: async (): Promise<{ report: MorningReport; markdown: string }> => {
       const report = summarizeReport(
         state.runId,
@@ -492,13 +498,9 @@ export function createNightshiftWorkflow(options: {
     ],
   });
 
-  const runtime = new OmegaRuntime();
-  void runtime;
-  const runner = new AgentWorkflowRunner({ runtime });
-  void runner;
   void createOmniModel;
 
-  return workflow.workflow;
+  return workflow;
 }
 
 export async function runNightshift(options: NightshiftOptions): Promise<NightshiftRunResult> {
@@ -520,7 +522,7 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
   const state = createInitialState(runId);
   const checkpointStore = new AtomicCheckpointStore(checkpointPath);
 
-  const workflow = createNightshiftWorkflow({
+  const omegaWorkflow = createNightshiftWorkflow({
     repoRoot,
     projectKey,
     repo,
@@ -535,7 +537,12 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
     state,
   });
 
-  const runtime = new OmegaRuntime();
+  const toolRegistry = new ToolRegistry({ validateInput: true });
+  for (const item of omegaWorkflow.tools) {
+    toolRegistry.register(item);
+  }
+
+  const runtime = new OmegaRuntime({ tools: toolRegistry });
   const runner = new AgentWorkflowRunner({
     runtime,
     journal: false,
@@ -546,7 +553,7 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
     },
   });
 
-  let output = await runner.run(workflow, {
+  let output = await runner.run(omegaWorkflow.workflow, {
     input: { projectKey, branch, dryRun },
     metadata: { runId, projectKey, branch, dryRun },
   });
@@ -556,7 +563,7 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
     if (saved) {
       const lastCheckpoint = output.checkpoints[output.checkpoints.length - 1];
       if (lastCheckpoint && output.status !== "succeeded") {
-        output = await runner.resume(workflow, { input: { projectKey, branch, dryRun } }, {
+        output = await runner.resume(omegaWorkflow.workflow, { input: { projectKey, branch, dryRun } }, {
           checkpoint: lastCheckpoint,
           previousSteps: output.steps,
           previousCheckpoints: output.checkpoints,

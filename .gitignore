@@ -5,3 +5,6 @@ node_modules/
 .tirion/
 .omega/
 dist/
+
+# Local NightWatch runtime state & checkpoints
+.nightwatch/

@@ -1,0 +1,31 @@
+2026-12-17T15:41:39.707Z run nightshift-1797522099702 starting projectKey=NLagwal_WMD-NS branch=main dryRun=true shiftHours=0 ticketTimeoutSec=300 pollMinutes=15 ticketsPerCycle=2 cooldownSec=90 resume=false
+2026-12-17T15:41:39.722Z step failed node=ingest_backlog error=SonarQube request failed for /api/issues/search: fetch failed
+2026-12-17T15:41:39.726Z checkpoint phase=failed completed=none
+2026-12-17T15:41:39.728Z workflow failed failedNodeId=ingest_backlog error=SonarQube request failed for /api/issues/search: fetch failed
+2026-12-17T15:41:39.728Z cycle 1 finished status=failed tickets=0
+2026-12-17T15:41:39.729Z shift loop ended cycles=1 status=failed stopRequested=false
+2026-12-17T15:41:39.730Z run nightshift-1797522099702 completed status=failed patched=0 quarantined=0 failed=0 planned=0 report=/tmp/tirion-1000-sessions/b4b48c06/sess_fcd4b3e8894a1e8f/nightwatch-cli-3c2Ybn/runs/nightshift-1797522099702.morning-report.md
+2026-12-17T15:42:51.717Z run nightshift-1797522171710 starting projectKey=NLagwal_WMD-NS branch=main dryRun=true shiftHours=0 ticketTimeoutSec=300 pollMinutes=15 ticketsPerCycle=2 cooldownSec=90 resume=false
+2026-12-17T15:42:51.730Z step failed node=ingest_backlog error=SonarQube request failed for /api/issues/search: fetch failed
+2026-12-17T15:42:51.732Z checkpoint phase=failed completed=none
+2026-12-17T15:42:51.733Z workflow failed failedNodeId=ingest_backlog error=SonarQube request failed for /api/issues/search: fetch failed
+2026-12-17T15:42:51.734Z cycle 1 finished status=failed tickets=0
+2026-12-17T15:42:51.734Z shift loop ended cycles=1 status=failed stopRequested=false
+2026-12-17T15:42:51.735Z run nightshift-1797522171710 completed status=failed patched=0 quarantined=0 failed=0 planned=0 report=/tmp/tirion-1000-sessions/b4b48c06/sess_fcd4b3e8894a1e8f/nightwatch-cli-IyUAaI/runs/nightshift-1797522171710.morning-report.md
+2026-12-17T15:43:47.611Z run nightshift-1797522227605 starting projectKey=NLagwal_WMD-NS branch=main dryRun=true shiftHours=0 ticketTimeoutSec=300 pollMinutes=15 ticketsPerCycle=2 cooldownSec=90 resume=false
+2026-12-17T15:43:47.625Z step failed node=ingest_backlog error=SonarQube request failed for /api/issues/search: fetch failed
+2026-12-17T15:43:47.630Z checkpoint phase=failed completed=none
+2026-12-17T15:43:47.633Z workflow failed failedNodeId=ingest_backlog error=SonarQube request failed for /api/issues/search: fetch failed
+2026-12-17T15:43:47.633Z cycle 1 finished status=failed tickets=0
+2026-12-17T15:43:47.634Z shift loop ended cycles=1 status=failed stopRequested=false
+2026-12-17T15:43:47.635Z run nightshift-1797522227605 completed status=failed patched=0 quarantined=0 failed=0 planned=0 report=/tmp/tirion-1000-sessions/b4b48c06/sess_fcd4b3e8894a1e8f/nightwatch-cli-FqiP3d/runs/nightshift-1797522227605.morning-report.md
+2026-12-17T15:46:02.709Z run nightshift-1797522362703 starting projectKey=NLagwal_WMD-NS branch=main dryRun=true shiftHours=0 ticketTimeoutSec=300 pollMinutes=15 ticketsPerCycle=2 cooldownSec=90 resume=false
+2026-12-17T15:46:03.787Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-17T15:46:03.793Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-17T15:46:03.801Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-17T15:46:03.807Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-17T15:46:03.812Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-17T15:46:03.817Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-17T15:46:03.818Z cycle 1 finished status=succeeded tickets=0
+2026-12-17T15:46:03.819Z shift loop ended cycles=1 status=succeeded stopRequested=false
+2026-12-17T15:46:03.820Z run nightshift-1797522362703 completed status=succeeded patched=0 quarantined=0 failed=0 planned=0 report=/home/lag/Projekt/WMD-NS/.nightwatch/runs/nightshift-1797522362703.morning-report.md

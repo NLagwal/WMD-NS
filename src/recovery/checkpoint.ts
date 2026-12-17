@@ -3,12 +3,19 @@ import { dirname } from "node:path";
 
 export type TicketState = "pending" | "in_progress" | "patched" | "pr-opened" | "quarantined" | "failed";
 
+export interface CheckpointShiftState {
+  deadlineEpochMs?: number;
+  cycle?: number;
+  outcomes?: unknown[];
+}
+
 export interface CheckpointData {
   runId: string;
   phase: string;
   completedNodeIds: string[];
   nextNodeIds: string[];
   ticketStates: Record<string, TicketState>;
+  shift?: CheckpointShiftState;
 }
 
 export class AtomicCheckpointStore {

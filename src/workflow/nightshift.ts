@@ -11,16 +11,21 @@ import {
 } from "@future-agi/omega-core";
 import type {
   AgentWorkflowCheckpoint,
+  AgentWorkflowRunInput,
+  AgentWorkflowRunOutput,
   AgentWorkflowStreamEvent,
   JsonObject,
   OmegaWorkflow,
   ToolDefinition,
 } from "@future-agi/omega-core";
 import { createOmniModel } from "../config/model.ts";
+import { NightshiftLogger } from "../logging/nightshift-log.ts";
 import { evaluatePatchPolicy, loadPolicy } from "../policy/policy.ts";
 import type { Policy } from "../policy/policy.ts";
 import { AtomicCheckpointStore } from "../recovery/checkpoint.ts";
-import type { CheckpointData, TicketState } from "../recovery/checkpoint.ts";
+import type { CheckpointData, CheckpointShiftState, TicketState } from "../recovery/checkpoint.ts";
+import { readGitWorkingTreeDiffStat } from "../recovery/git-diff.ts";
+import type { GitDiffStatFn } from "../recovery/git-diff.ts";
 import { SonarClient } from "../sonar/client.ts";
 import type { SonarHotspot, SonarIssue } from "../sonar/client.ts";
 import { generateTicketId } from "../tickets/id.ts";
@@ -62,7 +67,30 @@ export interface NightshiftOptions {
   timeoutSec?: number;
   tirionBinary?: string;
   policy?: Policy;
+  shiftHours?: number;
+  ticketTimeoutSec?: number;
+  pollMinutes?: number;
+  ticketsPerCycle?: number;
+  cooldownSec?: number;
+  logPath?: string;
+  gitDiffStat?: GitDiffStatFn;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+  signal?: AbortSignal;
 }
+
+export type TokenTelemetry = {
+  inputTokens: number;
+  outputTokens: number;
+  reasoningOutputTokens: number;
+  totalTokens: number;
+  source: "reported" | "absent";
+};
+
+export type PatchDiffStats = {
+  estimated: { files: number; diffLines: number };
+  actual: { files: number; diffLines: number } | null;
+};
 
 export type MorningReportTicket = {
   ticketId: string;
@@ -75,6 +103,8 @@ export type MorningReportTicket = {
   workerStatus?: string;
   workerSummary?: string;
   prUrl?: string;
+  diffStats?: PatchDiffStats;
+  tokenTelemetry?: TokenTelemetry;
 };
 
 export type PolicyJson = {
@@ -94,6 +124,15 @@ export type MorningReport = {
   generatedAt: string;
   policy: PolicyJson;
   tickets: MorningReportTicket[];
+  failure?: {
+    failedNodeId: string;
+    errorMessage: string;
+  };
+  telemetry: {
+    tokens: TokenTelemetry;
+    pricing: "unpriced";
+    note: string;
+  };
   summary: {
     total: number;
     patched: number;
@@ -110,7 +149,12 @@ export interface NightshiftRunResult {
   checkpointPath: string;
   reportJsonPath: string;
   reportMarkdownPath: string;
+  logPath: string;
   report: MorningReport;
+  failure?: {
+    failedNodeId: string;
+    errorMessage: string;
+  };
   workflowRunOutput: {
     status: string;
     supersteps: number;
@@ -145,6 +189,33 @@ interface WorkflowState {
   outcomes: MorningReportTicket[];
   report: MorningReport | undefined;
   workerResults: Record<string, TirionWorkerResult>;
+  failure: { failedNodeId: string; errorMessage: string } | undefined;
+}
+
+function emptyTokenTelemetry(): TokenTelemetry {
+  return {
+    inputTokens: 0,
+    outputTokens: 0,
+    reasoningOutputTokens: 0,
+    totalTokens: 0,
+    source: "absent",
+  };
+}
+
+function addUsageToTelemetry(total: TokenTelemetry, usage: TirionWorkerResult["parsed"]): TokenTelemetry {
+  if (!usage) return total;
+  const turn = usage.usage.turn;
+  const inputTokens = typeof turn.input_tokens === "number" ? turn.input_tokens : 0;
+  const outputTokens = typeof turn.output_tokens === "number" ? turn.output_tokens : 0;
+  const reasoningOutputTokens = typeof turn.reasoning_output_tokens === "number" ? turn.reasoning_output_tokens : 0;
+  const turnTotal = typeof turn.total_tokens === "number" ? turn.total_tokens : inputTokens + outputTokens + reasoningOutputTokens;
+  return {
+    inputTokens: total.inputTokens + inputTokens,
+    outputTokens: total.outputTokens + outputTokens,
+    reasoningOutputTokens: total.reasoningOutputTokens + reasoningOutputTokens,
+    totalTokens: total.totalTokens + (Number.isFinite(turnTotal) ? turnTotal : 0),
+    source: "reported",
+  };
 }
 
 function inferFilePath(component: string, projectKey: string): string {
@@ -162,6 +233,7 @@ function createInitialState(runId: string): WorkflowState {
     outcomes: [],
     report: undefined,
     workerResults: {},
+    failure: undefined,
   };
 }
 
@@ -173,6 +245,8 @@ function summarizeReport(
   dryRun: boolean,
   policy: Policy,
   tickets: MorningReportTicket[],
+  tokens: TokenTelemetry,
+  failure?: { failedNodeId: string; errorMessage: string },
 ): MorningReport {
   return {
     runId,
@@ -183,6 +257,12 @@ function summarizeReport(
     generatedAt: new Date().toISOString(),
     policy,
     tickets,
+    ...(failure !== undefined ? { failure } : {}),
+    telemetry: {
+      tokens,
+      pricing: "unpriced",
+      note: "token cost rate is unavailable; usage is reported without a price",
+    },
     summary: {
       total: tickets.length,
       patched: tickets.filter((t) => t.action === "patched").length,
@@ -203,6 +283,19 @@ function renderMorningReportMarkdown(report: MorningReport): string {
     `- Branch: ${report.branch}`,
     ...(report.pullRequest ? [`- Pull request: ${report.pullRequest}`] : []),
     "",
+  ];
+
+  if (report.failure) {
+    lines.push(
+      "## Run Failure",
+      "",
+      `> ⚠️ **Run failed at node \`${report.failure.failedNodeId}\`.**`,
+      `> ${report.failure.errorMessage}`,
+      "",
+    );
+  }
+
+  lines.push(
     "## Summary",
     "",
     `- Total: ${report.summary.total}`,
@@ -213,22 +306,32 @@ function renderMorningReportMarkdown(report: MorningReport): string {
     "",
     "## Tickets",
     "",
-  ];
+  );
 
   if (report.tickets.length === 0) {
-    lines.push("_No issues or hotspots found._");
+    lines.push("_No tickets were processed (see run status above)._") ;
   } else {
-    lines.push("| Ticket | Issue | Rule | File | Action | Reasons |");
-    lines.push("| --- | --- | --- | --- | --- | --- |");
+    lines.push("| Ticket | Issue | Rule | File | Action | Diff est/actual | Reasons |");
+    lines.push("| --- | --- | --- | --- | --- | --- | --- |");
     for (const ticket of report.tickets) {
       const reasonText = ticket.reasons.join("; ").replace(/\|/g, "\\|");
+      const est = ticket.diffStats?.estimated;
+      const actual = ticket.diffStats?.actual;
+      const diffText = est
+        ? `${est.files}f/${est.diffLines}l est vs ${actual ? `${actual.files}f/${actual.diffLines}l actual` : "n/a actual"}`
+        : "n/a";
       lines.push(
-        `| ${ticket.ticketId.slice(0, 12)} | ${ticket.issueKey} | ${ticket.rule} | ${ticket.filePath} | ${ticket.action} | ${reasonText} |`,
+        `| ${ticket.ticketId.slice(0, 12)} | ${ticket.issueKey} | ${ticket.rule} | ${ticket.filePath} | ${ticket.action} | ${diffText} | ${reasonText} |`,
       );
     }
   }
 
-  lines.push("");
+  lines.push("", "## Telemetry", "");
+  lines.push(
+    `- Tokens: input ${report.telemetry.tokens.inputTokens}, output ${report.telemetry.tokens.outputTokens}, reasoning ${report.telemetry.tokens.reasoningOutputTokens}, total ${report.telemetry.tokens.totalTokens} (source: ${report.telemetry.tokens.source})`,
+    `- Pricing: unpriced — ${report.telemetry.note}`,
+    "",
+  );
   return lines.join("\n");
 }
 
@@ -236,10 +339,27 @@ function isCheckpointEvent(event: AgentWorkflowStreamEvent): boolean {
   return event.kind === "workflow.checkpointed";
 }
 
+function recordTicketStates(tickets: MorningReportTicket[]): Record<string, TicketState> {
+  const ticketStates: Record<string, TicketState> = {};
+  for (const ticket of tickets) {
+    if (ticket.action === "patched") {
+      ticketStates[ticket.ticketId] = "patched";
+    } else if (ticket.action === "quarantined") {
+      ticketStates[ticket.ticketId] = "quarantined";
+    } else if (ticket.action === "failed") {
+      ticketStates[ticket.ticketId] = "failed";
+    } else {
+      ticketStates[ticket.ticketId] = "pending";
+    }
+  }
+  return ticketStates;
+}
+
 function mapCheckpointToData(
   checkpoint: AgentWorkflowCheckpoint,
   runId: string,
   tickets: MorningReportTicket[],
+  shift?: CheckpointShiftState,
 ): CheckpointData {
   const ticketStates: Record<string, TicketState> = {};
   for (const ticket of tickets) {
@@ -260,6 +380,7 @@ function mapCheckpointToData(
     completedNodeIds: [...checkpoint.completedNodeIds],
     nextNodeIds: [...checkpoint.nextNodeIds],
     ticketStates,
+    ...(shift !== undefined ? { shift } : {}),
   };
 }
 
@@ -273,11 +394,23 @@ export function createNightshiftWorkflow(options: {
   policy: Policy;
   sonarClient: SonarClientLike;
   tirionWorker: TirionWorkerFn;
-  timeoutSec: number;
+  ticketTimeoutSec: number;
   tirionBinary: string;
   state: WorkflowState;
+  log: (message: string) => Promise<void>;
+  gitDiffStat: GitDiffStatFn;
+  now: () => number;
+  sleep: (ms: number) => Promise<void>;
+  shiftDeadlineMs: number | undefined;
+  shiftHoursPacingEnabled: boolean;
+  retryTicketOnce?: boolean;
+  ticketsPerCycle?: number;
+  cooldownMs?: number;
+  onTicketOutcome?: (ticket: MorningReportTicket, allOutcomes: MorningReportTicket[]) => Promise<void>;
+  logger?: NightshiftLogger;
 }): OmegaWorkflow {
-  const { repoRoot, projectKey, repo, dryRun, branch, pullRequest, policy, sonarClient, tirionWorker, timeoutSec, tirionBinary, state } = options;
+  const { repoRoot, projectKey, repo, dryRun, branch, pullRequest, policy, sonarClient, tirionWorker, ticketTimeoutSec, tirionBinary, state, log, gitDiffStat, now, sleep, shiftDeadlineMs, shiftHoursPacingEnabled, retryTicketOnce = false, ticketsPerCycle = Number.POSITIVE_INFINITY, cooldownMs = 0, onTicketOutcome } = options;
+  const shiftBudgetExhausted = (): boolean => shiftDeadlineMs !== undefined && now() >= shiftDeadlineMs;
 
   const ingestBacklogTool = tool({
     name: "ingest_backlog",
@@ -366,6 +499,7 @@ export function createNightshiftWorkflow(options: {
     inputSchema: { type: "object", additionalProperties: true },
     execute: async (): Promise<{ outcomes: MorningReportTicket[] }> => {
       const outcomes: MorningReportTicket[] = [];
+      let patchesThisCycle = 0;
       for (const plan of state.plans) {
         if (plan.action === "quarantine") {
           outcomes.push({
@@ -393,6 +527,42 @@ export function createNightshiftWorkflow(options: {
           continue;
         }
 
+        if (patchesThisCycle >= ticketsPerCycle) {
+          outcomes.push({
+            ticketId: plan.ticketId,
+            issueKey: plan.issueKey,
+            rule: plan.rule,
+            filePath: plan.filePath,
+            severity: plan.severity,
+            action: "planned",
+            reasons: [...plan.reasons, "deferred: tickets-per-cycle cap reached"],
+          });
+          continue;
+        }
+
+        if (shiftBudgetExhausted()) {
+          await log(`shift budget reached before ticket ${plan.ticketId.slice(0, 12)}; leaving remaining tickets pending`);
+          outcomes.push({
+            ticketId: plan.ticketId,
+            issueKey: plan.issueKey,
+            rule: plan.rule,
+            filePath: plan.filePath,
+            severity: plan.severity,
+            action: "planned",
+            reasons: [...plan.reasons, "deferred: shift hours budget reached"],
+          });
+          continue;
+        }
+
+        if (patchesThisCycle > 0 && cooldownMs > 0) {
+          await log(`cooldown before ticket ${plan.ticketId.slice(0, 12)} ms=${cooldownMs}`);
+          await sleep(cooldownMs);
+        }
+        patchesThisCycle += 1;
+
+        const estimatedFiles = 1;
+        const estimatedDiffLines = Math.min(policy.maxDiffLines, 50);
+
         const prompt = [
           `Fix SonarQube issue ${plan.issueKey} (${plan.rule}) in ${plan.filePath}.`,
           `Message: ${plan.message}`,
@@ -402,32 +572,79 @@ export function createNightshiftWorkflow(options: {
           `Keep changes minimal (<= ${policy.maxFiles} files, <= ${policy.maxDiffLines} diff lines).`,
         ].join("\n");
 
-        const workerResult = await tirionWorker({
+        await log(`starting ticket ${plan.ticketId.slice(0, 12)} issue=${plan.issueKey} rule=${plan.rule} file=${plan.filePath} timeoutSec=${ticketTimeoutSec}`);
+        let workerResult = await tirionWorker({
           repoRoot,
           prompt,
-          timeoutSec,
+          timeoutSec: ticketTimeoutSec,
           tirionBinary,
         });
+        const isTimedOut = (result: TirionWorkerResult): boolean =>
+          result.status === "timed_out" || result.timedOut || result.durationMs >= ticketTimeoutSec * 1000;
+        if (retryTicketOnce && isTimedOut(workerResult)) {
+          await log(`ticket ${plan.ticketId.slice(0, 12)} timed out; retrying once with timeoutSec=${ticketTimeoutSec}`);
+          workerResult = await tirionWorker({
+            repoRoot,
+            prompt,
+            timeoutSec: ticketTimeoutSec,
+            tirionBinary,
+          });
+        }
         state.workerResults[plan.ticketId] = workerResult;
 
         const parsed = workerResult.parsed;
         const succeeded =
           workerResult.status === "succeeded" &&
-          (parsed === undefined || parsed.outcome.status === "success");
+          parsed !== undefined &&
+          parsed.outcome.status === "completed" &&
+          parsed.exit_code === 0;
 
-        outcomes.push({
+        const actual = succeeded ? await gitDiffStat(repoRoot) : undefined;
+        const telemetry = addUsageToTelemetry(emptyTokenTelemetry(), parsed);
+
+        const action = succeeded
+          ? "patched"
+          : workerResult.status === "timed_out" || workerResult.status === "cancelled"
+            ? "failed"
+            : "failed";
+        const failureReason =
+          workerResult.parseError ??
+          (parsed
+            ? `tirion outcome=${parsed.outcome.status} exit_code=${parsed.exit_code} stop_reason=${parsed.stop_reason} final_text=${parsed.final_text}`
+            : undefined) ??
+          (workerResult.summary || `worker status: ${workerResult.status}`);
+
+        await log(
+          `finished ticket ${plan.ticketId.slice(0, 12)} status=${workerResult.status} action=${action} durationMs=${workerResult.durationMs} reason=${failureReason}`,
+        );
+
+        const ticketOutcome: MorningReportTicket = {
           ticketId: plan.ticketId,
           issueKey: plan.issueKey,
           rule: plan.rule,
           filePath: plan.filePath,
           severity: plan.severity,
-          action: succeeded ? "patched" : workerResult.status === "timed_out" || workerResult.status === "cancelled" ? "failed" : "quarantined",
+          action,
           reasons: succeeded
             ? plan.reasons
-            : [(workerResult.parseError ?? (parsed?.final_text || workerResult.summary)) || `worker status: ${workerResult.status}`],
+            : [failureReason],
           workerStatus: workerResult.status,
           workerSummary: workerResult.summary,
-        });
+          diffStats: {
+            estimated: { files: estimatedFiles, diffLines: estimatedDiffLines },
+            actual: actual ?? null,
+          },
+          tokenTelemetry: telemetry,
+        };
+        outcomes.push(ticketOutcome);
+        if (onTicketOutcome) {
+          await onTicketOutcome(ticketOutcome, [...outcomes]);
+        }
+
+        if (shiftHoursPacingEnabled && !shiftBudgetExhausted()) {
+          await sleep(0);
+          await log(`pacing wait complete before next ticket`);
+        }
       }
       state.outcomes = outcomes;
       return { outcomes };
@@ -463,6 +680,17 @@ export function createNightshiftWorkflow(options: {
     description: "Compile the morning report JSON and Markdown from verified ticket outcomes.",
     inputSchema: { type: "object", additionalProperties: true },
     execute: async (): Promise<{ report: MorningReport; markdown: string }> => {
+      let totalTokens = emptyTokenTelemetry();
+      for (const ticket of state.outcomes) {
+        if (!ticket.tokenTelemetry) continue;
+        totalTokens = {
+          inputTokens: totalTokens.inputTokens + ticket.tokenTelemetry.inputTokens,
+          outputTokens: totalTokens.outputTokens + ticket.tokenTelemetry.outputTokens,
+          reasoningOutputTokens: totalTokens.reasoningOutputTokens + ticket.tokenTelemetry.reasoningOutputTokens,
+          totalTokens: totalTokens.totalTokens + ticket.tokenTelemetry.totalTokens,
+          source: totalTokens.source === "reported" ? "reported" : ticket.tokenTelemetry.source,
+        };
+      }
       const report = summarizeReport(
         state.runId,
         projectKey,
@@ -471,6 +699,8 @@ export function createNightshiftWorkflow(options: {
         dryRun,
         policy,
         state.outcomes,
+        totalTokens,
+        state.failure,
       );
       state.report = report;
       const markdown = renderMorningReportMarkdown(report);
@@ -515,14 +745,61 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
   const checkpointPath = options.checkpointPath ?? join(runsDir, `${runId}.checkpoint.json`);
   const reportJsonPath = join(runsDir, `${runId}.morning-report.json`);
   const reportMarkdownPath = join(runsDir, `${runId}.morning-report.md`);
+  const logPath = options.logPath ?? join(repoRoot, "runs", "night-shift.log");
   const sonarClient: SonarClientLike = options.sonarClient ?? new SonarClient();
   const tirionWorker: TirionWorkerFn = options.tirionWorker ?? runTirionWorker;
-  const timeoutSec = options.timeoutSec ?? 300;
+  const ticketTimeoutSecRaw = options.ticketTimeoutSec ?? options.timeoutSec ?? 300;
+  if (!Number.isFinite(ticketTimeoutSecRaw) || ticketTimeoutSecRaw <= 0) {
+    throw new Error(`Invalid ticket timeout: ${String(ticketTimeoutSecRaw)}`);
+  }
+  const ticketTimeoutSec = Math.floor(ticketTimeoutSecRaw);
+  const shiftHoursRaw = options.shiftHours ?? 0;
+  if (!Number.isFinite(shiftHoursRaw) || shiftHoursRaw < 0) {
+    throw new Error(`Invalid shift hours: ${String(shiftHoursRaw)}`);
+  }
+  const pollMinutesRaw = options.pollMinutes ?? 15;
+  if (!Number.isFinite(pollMinutesRaw) || pollMinutesRaw <= 0) {
+    throw new Error(`Invalid poll minutes: ${String(pollMinutesRaw)}`);
+  }
+  const pollMs = pollMinutesRaw * 60_000;
+  const ticketsPerCycleRaw = options.ticketsPerCycle ?? 2;
+  if (!Number.isFinite(ticketsPerCycleRaw) || ticketsPerCycleRaw < 1) {
+    throw new Error(`Invalid tickets per cycle: ${String(ticketsPerCycleRaw)}`);
+  }
+  const ticketsPerCycle = Math.floor(ticketsPerCycleRaw);
+  const cooldownSecRaw = options.cooldownSec ?? 90;
+  if (!Number.isFinite(cooldownSecRaw) || cooldownSecRaw < 0) {
+    throw new Error(`Invalid cooldown seconds: ${String(cooldownSecRaw)}`);
+  }
+  const cooldownMs = cooldownSecRaw * 1000;
   const tirionBinary = options.tirionBinary ?? "tirion";
-  const state = createInitialState(runId);
+  const now = options.now ?? (() => Date.now());
+  const shiftPacingEnabled = shiftHoursRaw > 0 && !dryRun;
+  const shiftDeadlineMs = shiftPacingEnabled ? now() + shiftHoursRaw * 3600_000 : undefined;
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolveSleep) => setTimeout(resolveSleep, ms)));
+  const gitDiffStat = options.gitDiffStat ?? readGitWorkingTreeDiffStat;
+  const logger = new NightshiftLogger(logPath, {
+    secrets: [process.env.SONAR_TOKEN ?? "", process.env.GITHUB_TOKEN ?? "", process.env.GH_TOKEN ?? ""],
+  });
+  const log = (message: string): Promise<void> => logger.log(message);
   const checkpointStore = new AtomicCheckpointStore(checkpointPath);
 
-  const omegaWorkflow = createNightshiftWorkflow({
+  let state = createInitialState(runId);
+  let cycle = 0;
+  let output: AgentWorkflowRunOutput | undefined;
+  let failure: { failedNodeId: string; errorMessage: string } | undefined;
+  let aborted = false;
+
+  const abortSignal = options.signal;
+  const stopRequested = (): boolean => aborted || abortSignal?.aborted === true;
+  if (abortSignal) {
+    abortSignal.addEventListener("abort", () => {
+      aborted = true;
+      void log("graceful stop requested");
+    }, { once: true });
+  }
+
+  const workflow = createNightshiftWorkflow({
     repoRoot,
     projectKey,
     repo,
@@ -532,64 +809,173 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
     policy,
     sonarClient,
     tirionWorker,
-    timeoutSec,
+    ticketTimeoutSec,
     tirionBinary,
     state,
+    log,
+    gitDiffStat,
+    now,
+    sleep,
+    shiftDeadlineMs: shiftPacingEnabled ? shiftDeadlineMs : undefined,
+    shiftHoursPacingEnabled: false,
+    retryTicketOnce: true,
+    ticketsPerCycle,
+    cooldownMs,
+    onTicketOutcome: async (ticket, allOutcomes) => {
+      state.outcomes = allOutcomes;
+      await checkpointStore.save({
+        runId,
+        phase: "ticket_completed",
+        completedNodeIds: ["execute_fix"],
+        nextNodeIds: ["verify_gate", "compile_morning_report"],
+        ticketStates: recordTicketStates(allOutcomes),
+        shift: {
+          ...(shiftDeadlineMs !== undefined ? { deadlineEpochMs: shiftDeadlineMs } : {}),
+          cycle,
+          outcomes: allOutcomes,
+        },
+      });
+      await log(`checkpoint ticket=${ticket.ticketId.slice(0, 12)} action=${ticket.action} saved=true`);
+    },
   });
 
   const toolRegistry = new ToolRegistry({ validateInput: true });
-  for (const item of omegaWorkflow.tools) {
+  for (const item of workflow.tools) {
     toolRegistry.register(item);
   }
-
   const runtime = new OmegaRuntime({ tools: toolRegistry });
   const runner = new AgentWorkflowRunner({
     runtime,
     journal: false,
     onEvent: async (event) => {
       if (isCheckpointEvent(event) && event.checkpoint) {
-        await checkpointStore.save(mapCheckpointToData(event.checkpoint, runId, state.outcomes));
+        await checkpointStore.save(
+          mapCheckpointToData(event.checkpoint, runId, state.outcomes, {
+            ...(shiftDeadlineMs !== undefined ? { deadlineEpochMs: shiftDeadlineMs } : {}),
+            cycle,
+            outcomes: state.outcomes,
+          }),
+        );
+        await log(`checkpoint phase=${event.checkpoint.phase} completed=${event.checkpoint.completedNodeIds.join(",") || "none"}`);
+      }
+      if (event.kind === "workflow.step.failed") {
+        const failedNodeId = event.nodeId ?? "unknown";
+        const errorMessage = event.error ?? event.step?.error ?? "unknown error";
+        state.failure = { failedNodeId, errorMessage };
+        await log(`step failed node=${failedNodeId} error=${errorMessage}`);
+      }
+      if (event.kind === "workflow.failed") {
+        const failedNodeId = state.failure?.failedNodeId ?? "unknown";
+        const errorMessage = event.error ?? state.failure?.errorMessage ?? "workflow failed";
+        state.failure = { failedNodeId, errorMessage };
+        await log(`workflow failed failedNodeId=${failedNodeId} error=${errorMessage}`);
       }
     },
   });
 
-  let output = await runner.run(omegaWorkflow.workflow, {
-    input: { projectKey, branch, dryRun },
-    metadata: { runId, projectKey, branch, dryRun },
-  });
+  const runOnce = async (inputSignal?: AbortSignal): Promise<AgentWorkflowRunOutput> => {
+    const runInput: AgentWorkflowRunInput = {
+      input: { projectKey, branch, dryRun },
+      metadata: { runId, projectKey, branch, dryRun, cycle, ticketsPerCycle, cooldownMs },
+      ...(inputSignal !== undefined ? { signal: inputSignal } : {}),
+    };
+    return runner.run(workflow.workflow, runInput);
+  };
+
+  await mkdir(dirname(logPath), { recursive: true });
+  await log(`run ${runId} starting projectKey=${projectKey} branch=${branch} dryRun=${dryRun} shiftHours=${shiftHoursRaw} ticketTimeoutSec=${ticketTimeoutSec} pollMinutes=${pollMinutesRaw} ticketsPerCycle=${ticketsPerCycle} cooldownSec=${cooldownSecRaw} resume=${options.resume === true}`);
 
   if (options.resume) {
     const saved = await checkpointStore.load();
-    if (saved) {
-      const lastCheckpoint = output.checkpoints[output.checkpoints.length - 1];
-      if (lastCheckpoint && output.status !== "succeeded") {
-        output = await runner.resume(omegaWorkflow.workflow, { input: { projectKey, branch, dryRun } }, {
-          checkpoint: lastCheckpoint,
-          previousSteps: output.steps,
-          previousCheckpoints: output.checkpoints,
-        });
-      }
+    if (saved?.shift?.deadlineEpochMs !== undefined) {
+      const remainingMs = Math.max(0, saved.shift.deadlineEpochMs - now());
+      cycle = saved.shift.cycle ?? 0;
+      await log(`resume loaded checkpoint deadlineRemainingMs=${remainingMs} cycle=${cycle} completedTickets=${saved.shift.outcomes?.length ?? 0}`);
     }
   }
 
-  const report = state.report ?? summarizeReport(runId, projectKey, branch, options.pullRequest, dryRun, policy, state.outcomes);
+  try {
+    while (!stopRequested()) {
+      cycle += 1;
+      const cycleStartedAt = now();
+      Object.assign(state, createInitialState(runId));
+      output = await runOnce(abortSignal);
+      const cycleTickets = state.report?.tickets.length ?? state.outcomes.length;
+      await log(`cycle ${cycle} finished status=${output.status} tickets=${cycleTickets}`);
+
+      if (output.status === "failed" || output.status === "refused") {
+        failure = state.failure ?? {
+          failedNodeId: "unknown",
+          errorMessage: `workflow ended with status ${output.status}`,
+        };
+        break;
+      }
+
+      if (!shiftPacingEnabled || stopRequested()) break;
+      if (shiftDeadlineMs !== undefined && now() >= shiftDeadlineMs) break;
+
+      const waitMs = Math.max(0, pollMs - (now() - cycleStartedAt));
+      const cappedWaitMs = shiftDeadlineMs !== undefined ? Math.min(waitMs, Math.max(0, shiftDeadlineMs - now())) : waitMs;
+      await log(`heartbeat cycle=${cycle} state=idle waitingMs=${cappedWaitMs} deadlineRemainingMs=${shiftDeadlineMs !== undefined ? Math.max(0, shiftDeadlineMs - now()) : "none"}`);
+      if (cappedWaitMs > 0) {
+        await sleep(cappedWaitMs);
+      }
+      if (stopRequested()) break;
+      if (shiftDeadlineMs !== undefined && now() >= shiftDeadlineMs) break;
+    }
+  } finally {
+    if (shiftPacingEnabled && stopRequested()) {
+      await log(`graceful shutdown requested; compiling final morning report at cycle=${cycle}`);
+    }
+    await log(`shift loop ended cycles=${cycle} status=${output?.status ?? "not_started"} stopRequested=${stopRequested()}`);
+  }
+
+  const finalStatus = failure !== undefined ? "failed" : output?.status ?? "failed";
+  const finalFailure = failure ?? (output === undefined ? {
+    failedNodeId: "runner",
+    errorMessage: "nightshift runner did not execute a cycle",
+  } : undefined);
+  const latestState = state;
+  const report = summarizeReport(
+    runId,
+    projectKey,
+    branch,
+    options.pullRequest,
+    dryRun,
+    policy,
+    latestState.outcomes,
+    latestState.outcomes.reduce<TokenTelemetry>((total, ticket) => {
+      if (!ticket.tokenTelemetry) return total;
+      return {
+        inputTokens: total.inputTokens + ticket.tokenTelemetry.inputTokens,
+        outputTokens: total.outputTokens + ticket.tokenTelemetry.outputTokens,
+        reasoningOutputTokens: total.reasoningOutputTokens + ticket.tokenTelemetry.reasoningOutputTokens,
+        totalTokens: total.totalTokens + ticket.tokenTelemetry.totalTokens,
+        source: total.source === "reported" ? "reported" : ticket.tokenTelemetry.source,
+      };
+    }, emptyTokenTelemetry()),
+    finalFailure,
+  );
   await mkdir(runsDir, { recursive: true });
   await mkdir(dirname(reportJsonPath), { recursive: true });
   await writeFile(reportJsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
   await writeFile(reportMarkdownPath, renderMorningReportMarkdown(report), "utf8");
+  await log(`run ${runId} completed status=${finalStatus} patched=${report.summary.patched} quarantined=${report.summary.quarantined} failed=${report.summary.failed} planned=${report.summary.planned} report=${reportMarkdownPath}`);
 
   return {
     runId,
-    status: output.status,
+    status: finalStatus,
     dryRun,
     checkpointPath,
     reportJsonPath,
     reportMarkdownPath,
+    logPath,
     report,
+    ...(finalFailure !== undefined ? { failure: finalFailure } : {}),
     workflowRunOutput: {
-      status: output.status,
-      supersteps: output.supersteps,
-      checkpoints: output.checkpoints.length,
+      status: output?.status ?? "failed",
+      supersteps: output?.supersteps ?? 0,
+      checkpoints: output?.checkpoints.length ?? 0,
     },
   };
 }

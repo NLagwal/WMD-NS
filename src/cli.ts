@@ -1,6 +1,8 @@
 import { resolve } from "node:path";
 import { loadPolicy } from "./policy/policy.ts";
 import { runNightshift } from "./workflow/nightshift.ts";
+import type { NightshiftRunResult } from "./workflow/nightshift.ts";
+import { NightshiftLogger, scrubSecrets } from "./logging/nightshift-log.ts";
 
 interface CliArgs {
   repoRoot: string;
@@ -13,8 +15,22 @@ interface CliArgs {
   runsDir: string | undefined;
   checkpointPath: string | undefined;
   timeoutSec: number | undefined;
+  ticketTimeoutSec: number | undefined;
+  shiftHours: number | undefined;
+  pollMinutes: number | undefined;
+  ticketsPerCycle: number | undefined;
+  cooldownSec: number | undefined;
+  logPath: string | undefined;
   tirionBinary: string | undefined;
   policyPath: string | undefined;
+}
+
+function parsePositiveNumber(value: string, flag: string): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0) {
+    throw new Error(`Invalid value for ${flag}: ${value}`);
+  }
+  return parsed;
 }
 
 function parseArgs(argv: string[]): CliArgs {
@@ -28,6 +44,12 @@ function parseArgs(argv: string[]): CliArgs {
   let runsDir: string | undefined;
   let checkpointPath: string | undefined;
   let timeoutSec: number | undefined;
+  let ticketTimeoutSec: number | undefined;
+  let shiftHours: number | undefined;
+  let pollMinutes: number | undefined;
+  let ticketsPerCycle: number | undefined;
+  let cooldownSec: number | undefined;
+  let logPath: string | undefined;
   let tirionBinary: string | undefined;
   let policyPath: string | undefined;
 
@@ -71,7 +93,25 @@ function parseArgs(argv: string[]): CliArgs {
         checkpointPath = next();
         break;
       case "--timeout":
-        timeoutSec = Number.parseInt(next(), 10);
+        timeoutSec = parsePositiveNumber(next(), "--timeout");
+        break;
+      case "--ticket-timeout":
+        ticketTimeoutSec = parsePositiveNumber(next(), "--ticket-timeout");
+        break;
+      case "--shift-hours":
+        shiftHours = parsePositiveNumber(next(), "--shift-hours");
+        break;
+      case "--poll-minutes":
+        pollMinutes = parsePositiveNumber(next(), "--poll-minutes");
+        break;
+      case "--tickets-per-cycle":
+        ticketsPerCycle = parsePositiveNumber(next(), "--tickets-per-cycle");
+        break;
+      case "--cooldown-sec":
+        cooldownSec = parsePositiveNumber(next(), "--cooldown-sec");
+        break;
+      case "--log-path":
+        logPath = next();
         break;
       case "--tirion-binary":
         tirionBinary = next();
@@ -97,13 +137,38 @@ function parseArgs(argv: string[]): CliArgs {
     runsDir,
     checkpointPath,
     timeoutSec,
+    ticketTimeoutSec,
+    shiftHours,
+    pollMinutes,
+    ticketsPerCycle,
+    cooldownSec,
+    logPath,
     tirionBinary,
     policyPath,
   };
 }
 
+function requireSonarToken(dryRun: boolean): void {
+  void dryRun;
+  if (!process.env.SONAR_TOKEN || process.env.SONAR_TOKEN.trim().length === 0) {
+    process.stderr.write(
+      "SONAR_TOKEN environment variable is required; set it before running NightWatch.\n",
+    );
+    process.exit(1);
+  }
+}
+
+function exitCodeForResult(result: NightshiftRunResult): number {
+  if (result.status === "failed" || result.failure !== undefined) {
+    return 1;
+  }
+  return 0;
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  requireSonarToken(args.dryRun);
+
   const policy = await loadPolicy(args.policyPath);
   const result = await runNightshift({
     repoRoot: args.repoRoot,
@@ -114,17 +179,54 @@ async function main(): Promise<void> {
     ...(args.pullRequest !== undefined ? { pullRequest: args.pullRequest } : {}),
     ...(args.runsDir !== undefined ? { runsDir: args.runsDir } : {}),
     ...(args.checkpointPath !== undefined ? { checkpointPath: args.checkpointPath } : {}),
+    ...(args.logPath !== undefined ? { logPath: args.logPath } : {}),
     resume: args.resume,
     ...(args.timeoutSec !== undefined ? { timeoutSec: args.timeoutSec } : {}),
+    ...(args.ticketTimeoutSec !== undefined ? { ticketTimeoutSec: args.ticketTimeoutSec } : {}),
+    ...(args.shiftHours !== undefined ? { shiftHours: args.shiftHours } : {}),
+    ...(args.pollMinutes !== undefined ? { pollMinutes: args.pollMinutes } : {}),
+    ...(args.ticketsPerCycle !== undefined ? { ticketsPerCycle: args.ticketsPerCycle } : {}),
+    ...(args.cooldownSec !== undefined ? { cooldownSec: args.cooldownSec } : {}),
     ...(args.tirionBinary !== undefined ? { tirionBinary: args.tirionBinary } : {}),
     policy,
   });
 
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+
+  if (result.failure) {
+    const line = `[${new Date().toISOString()}] run ${result.runId} failed node=${result.failure.failedNodeId} error=${result.failure.errorMessage}`;
+    process.stderr.write(`${scrubSecrets(line, [process.env.SONAR_TOKEN ?? ""])}\n`);
+  }
+
+  process.exitCode = exitCodeForResult(result);
+}
+
+async function reportCrash(error: unknown): Promise<void> {
+  const message = error instanceof Error ? error.stack ?? error.message : String(error);
+  const safe = scrubSecrets(message, [process.env.SONAR_TOKEN ?? ""]);
+  const args = (() => {
+    try {
+      return parseArgs(process.argv.slice(2));
+    } catch {
+      return undefined;
+    }
+  })();
+  const logPath =
+    args?.logPath ??
+    (args?.runsDir !== undefined
+      ? resolve(args.runsDir, "night-shift.log")
+      : resolve(args?.repoRoot ?? process.cwd(), "runs", "night-shift.log"));
+  try {
+    await new NightshiftLogger(logPath, { secrets: [process.env.SONAR_TOKEN ?? ""] }).log(
+      `crash error=${message}`,
+    );
+  } catch {
+    // best effort logging on crash
+  }
+  process.stderr.write(`${safe}\n`);
+  process.exitCode = 1;
 }
 
 main().catch((error: unknown) => {
-  const message = error instanceof Error ? error.stack ?? error.message : String(error);
-  process.stderr.write(`${message}\n`);
-  process.exitCode = 1;
+  void reportCrash(error);
 });

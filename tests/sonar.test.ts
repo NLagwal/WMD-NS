@@ -207,3 +207,24 @@ test("SonarClient surfaces clear errors for missing token, HTTP failures, and ti
       error instanceof SonarClientError && error.message.includes("timed out"),
   );
 });
+
+test("SonarClient strips multiple trailing slashes from hostUrl and handles a path with many slashes without hanging", async () => {
+  const requestedUrls: URL[] = [];
+  const client = new SonarClient({
+    hostUrl: "https://sonarcloud.example////",
+    token: "test-token",
+    fetchImpl: createMockFetch((url) => {
+      requestedUrls.push(url);
+      return new Response(JSON.stringify({ total: 0, p: 1, ps: 100, issues: [] }), {
+        status: 200,
+      });
+    }),
+  });
+
+  const response = await client.fetchOpenIssues("my_project");
+  assert.equal(response.total, 0);
+  assert.equal(requestedUrls.length, 1);
+  assert.equal(requestedUrls[0]?.origin, "https://sonarcloud.example");
+  assert.equal(requestedUrls[0]?.pathname, "/api/issues/search");
+  assert.ok(!requestedUrls[0]?.href.includes("////"));
+});

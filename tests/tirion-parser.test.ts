@@ -74,3 +74,24 @@ test("parseTirionResult rejects output without a schema_version 1 JSON object", 
     /schema_version 1/,
   );
 });
+
+test("parseTirionResult extracts case-insensitive Permission: lines and ignores whitespace-only permission: lines", () => {
+  const payload = {
+    schema_version: 1,
+    session_id: "sess-perm",
+    outcome: { status: "success" },
+    exit_code: 0,
+    usage: { turn: {} },
+  };
+  const stdout = [
+    "Permission: sandbox.warn degraded_backend=bubblewrap",
+    "permission:    ",
+    "Permission:\t\t",
+    "permission:",
+    JSON.stringify(payload),
+  ].join("\n");
+
+  const parsed = parseTirionResult(stdout);
+
+  assert.deepEqual(parsed.permissions, ["sandbox.warn degraded_backend=bubblewrap"]);
+});

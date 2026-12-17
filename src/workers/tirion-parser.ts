@@ -47,9 +47,12 @@ export function parseTirionResult(input: string | TirionParseOptions): TirionPar
 
   const permissions: string[] = [];
   for (const line of lines) {
-    const match = line.match(/permission:\s*(.+)$/i);
-    if (match && match[1]) {
-      permissions.push(match[1].trim());
+    const permissionMatch = /permission:/i.exec(line);
+    if (permissionMatch) {
+      const value = line.slice(permissionMatch.index + "permission:".length).trim();
+      if (value.length > 0) {
+        permissions.push(value);
+      }
     }
   }
 

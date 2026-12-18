@@ -240,13 +240,26 @@ export class SonarClient {
     projectKey: string,
     options: { pageSize?: number; page?: number; branch?: string; pullRequest?: string } = {},
   ): Promise<SonarHotspotsResponse> {
-    return this.requestJson<SonarHotspotsResponse>("/api/hotspots/search", {
+    const params = {
       projectKey,
       ps: String(options.pageSize ?? 100),
       p: String(options.page ?? 1),
       branch: options.branch,
       pullRequest: options.pullRequest,
-    });
+    };
+    try {
+      return await this.requestJson<SonarHotspotsResponse>("/api/hotspots/search", params);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (options.branch && !options.pullRequest && msg.includes("HTTP 404")) {
+        return this.requestJson<SonarHotspotsResponse>("/api/hotspots/search", {
+          projectKey,
+          ps: params.ps,
+          p: params.p,
+        });
+      }
+      throw error;
+    }
   }
 
   async fetchQualityGateStatus(options: {

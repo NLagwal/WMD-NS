@@ -419,10 +419,17 @@ export function createNightshiftWorkflow(options: {
     inputSchema: { type: "object", additionalProperties: true },
     execute: async (): Promise<{ backlog: BacklogItem[] }> => {
       const sonarQuery = { branch, ...(pullRequest !== undefined ? { pullRequest } : {}) };
-      const [issuesResponse, hotspotsResponse] = await Promise.all([
+      const [issuesResponseRaw, hotspotsResponse] = await Promise.all([
         sonarClient.fetchOpenIssues(projectKey, sonarQuery),
         sonarClient.fetchSecurityHotspots(projectKey, sonarQuery),
       ]);
+      const issuesResponse =
+        issuesResponseRaw.total === 0 &&
+        issuesResponseRaw.issues.length === 0 &&
+        pullRequest === undefined &&
+        (branch === "main" || branch === "master")
+          ? await sonarClient.fetchOpenIssues(projectKey, {})
+          : issuesResponseRaw;
 
       const backlog: BacklogItem[] = [];
       const seen = new Set<string>();
@@ -575,6 +582,9 @@ export function createNightshiftWorkflow(options: {
           `Project: ${projectKey}`,
           `Do not touch forbidden paths: ${policy.forbiddenPrefixes.join(", ")}`,
           `Keep changes minimal (<= ${policy.maxFiles} files, <= ${policy.maxDiffLines} diff lines).`,
+          `Stay on the current branch; do not switch to main, commit, or push.`,
+          `Run the repository's existing test/lint check (for example \`npm test\`) if available, and revert your edit if checks fail.`,
+          `If the finding is a false positive or risks changing intended behavior (such as literal CLI placeholders), leave the file unchanged and explain why.`,
         ].join("\n");
 
         await log(`starting ticket ${plan.ticketId.slice(0, 12)} issue=${plan.issueKey} rule=${plan.rule} file=${plan.filePath} timeoutSec=${ticketTimeoutSec}`);
@@ -644,10 +654,6 @@ export function createNightshiftWorkflow(options: {
           await onTicketOutcome(ticketOutcome, [...outcomes]);
         }
 
-        if (shiftHoursPacingEnabled && !shiftBudgetExhausted() && cooldownMs > 0) {
-          await sleep(cooldownMs);
-          await log(`pacing wait complete (${cooldownMs}ms) before next ticket`);
-        }
       }
       state.outcomes = outcomes;
       return { outcomes };

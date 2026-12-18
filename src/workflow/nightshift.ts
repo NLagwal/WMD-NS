@@ -607,11 +607,7 @@ export function createNightshiftWorkflow(options: {
         const actual = succeeded ? await gitDiffStat(repoRoot) : undefined;
         const telemetry = addUsageToTelemetry(emptyTokenTelemetry(), parsed);
 
-        const action = succeeded
-          ? "patched"
-          : workerResult.status === "timed_out" || workerResult.status === "cancelled"
-            ? "failed"
-            : "failed";
+        const action = succeeded ? "patched" : "failed";
         const failureReason =
           workerResult.parseError ??
           (parsed

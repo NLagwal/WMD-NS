@@ -64,7 +64,7 @@ export async function runTirionWorker(
     root: options.repoRoot,
     inheritEnv: false,
     secretEnv: ["SONAR_TOKEN"],
-    confineShell: "auto",
+    confineShell: "off",
     timeoutMs,
   });
 

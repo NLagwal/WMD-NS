@@ -506,7 +506,7 @@ export function createNightshiftWorkflow(options: {
     description: "Run headless Tirion worker for planned patches or record quarantine/dry-run outcomes.",
     inputSchema: { type: "object", additionalProperties: true },
     execute: async (): Promise<{ outcomes: MorningReportTicket[] }> => {
-      const outcomes: MorningReportTicket[] = [...priorOutcomes];
+      const outcomes: MorningReportTicket[] = priorOutcomes.filter((outcome) => outcome.action !== "planned");
       const finishedIds = new Set(outcomes.map((outcome) => outcome.ticketId));
       let patchesThisCycle = 0;
       for (const plan of state.plans) {
@@ -625,8 +625,11 @@ export function createNightshiftWorkflow(options: {
             : undefined) ??
           (workerResult.summary || `worker status: ${workerResult.status}`);
 
+        const stderrHint = !succeeded && workerResult.stderr.trim()
+          ? ` stderr=${workerResult.stderr.trim().replace(/\s+/g, " ").slice(0, 240)}`
+          : "";
         await log(
-          `finished ticket ${plan.ticketId.slice(0, 12)} status=${workerResult.status} action=${action} durationMs=${workerResult.durationMs} reason=${failureReason}`,
+          `finished ticket ${plan.ticketId.slice(0, 12)} status=${workerResult.status} action=${action} durationMs=${workerResult.durationMs} reason=${failureReason}${stderrHint}`,
         );
 
         const ticketOutcome: MorningReportTicket = {
@@ -807,11 +810,19 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
       shiftDeadlineMs = saved.shift.deadlineEpochMs;
       const remainingMs = Math.max(0, saved.shift.deadlineEpochMs - now());
       cycle = saved.shift.cycle ?? 0;
-      await log(`resume loaded checkpoint deadlineRemainingMs=${remainingMs} cycle=${cycle} completedTickets=${saved.shift.outcomes?.length ?? 0}`);
+      const savedCompletedCount = Array.isArray(saved.shift.outcomes)
+        ? saved.shift.outcomes.filter((item) => item !== null && typeof item === "object" && (item as MorningReportTicket).action !== "planned").length
+        : 0;
+      await log(`resume loaded checkpoint deadlineRemainingMs=${remainingMs} cycle=${cycle} completedTickets=${savedCompletedCount}`);
     }
     if (Array.isArray(saved?.shift?.outcomes)) {
       for (const item of saved.shift.outcomes) {
-        if (item !== null && typeof item === "object" && typeof (item as MorningReportTicket).ticketId === "string") {
+        if (
+          item !== null &&
+          typeof item === "object" &&
+          typeof (item as MorningReportTicket).ticketId === "string" &&
+          (item as MorningReportTicket).action !== "planned"
+        ) {
           priorOutcomes.push(item as MorningReportTicket);
         }
       }
@@ -862,7 +873,7 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
         shift: {
           ...(shiftDeadlineMs !== undefined ? { deadlineEpochMs: shiftDeadlineMs } : {}),
           cycle,
-          outcomes: allOutcomes,
+          outcomes: allOutcomes.filter((outcome) => outcome.action !== "planned"),
         },
       });
       await log(`checkpoint ticket=${ticket.ticketId.slice(0, 12)} action=${ticket.action} saved=true`);
@@ -883,7 +894,7 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
           mapCheckpointToData(event.checkpoint, runId, state.outcomes, {
             ...(shiftDeadlineMs !== undefined ? { deadlineEpochMs: shiftDeadlineMs } : {}),
             cycle,
-            outcomes: state.outcomes,
+            outcomes: state.outcomes.filter((outcome) => outcome.action !== "planned"),
           }),
         );
         await log(`checkpoint phase=${event.checkpoint.phase} completed=${event.checkpoint.completedNodeIds.join(",") || "none"}`);
@@ -921,6 +932,11 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
       const cycleStartedAt = now();
       Object.assign(state, createInitialState(runId));
       output = await runOnce(abortSignal);
+      if (state.outcomes.length > 0) {
+        const completed = state.outcomes.filter((outcome) => outcome.action !== "planned");
+        priorOutcomes.length = 0;
+        priorOutcomes.push(...completed);
+      }
       const cycleTickets = state.report?.tickets.length ?? state.outcomes.length;
       await log(`cycle ${cycle} finished status=${output.status} tickets=${cycleTickets}`);
 

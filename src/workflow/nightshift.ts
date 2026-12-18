@@ -406,10 +406,11 @@ export function createNightshiftWorkflow(options: {
   retryTicketOnce?: boolean;
   ticketsPerCycle?: number;
   cooldownMs?: number;
+  priorOutcomes?: MorningReportTicket[];
   onTicketOutcome?: (ticket: MorningReportTicket, allOutcomes: MorningReportTicket[]) => Promise<void>;
   logger?: NightshiftLogger;
 }): OmegaWorkflow {
-  const { repoRoot, projectKey, repo, dryRun, branch, pullRequest, policy, sonarClient, tirionWorker, ticketTimeoutSec, tirionBinary, state, log, gitDiffStat, now, sleep, shiftDeadlineMs, shiftHoursPacingEnabled, retryTicketOnce = false, ticketsPerCycle = Number.POSITIVE_INFINITY, cooldownMs = 0, onTicketOutcome } = options;
+  const { repoRoot, projectKey, repo, dryRun, branch, pullRequest, policy, sonarClient, tirionWorker, ticketTimeoutSec, tirionBinary, state, log, gitDiffStat, now, sleep, shiftDeadlineMs, shiftHoursPacingEnabled, retryTicketOnce = false, ticketsPerCycle = Number.POSITIVE_INFINITY, cooldownMs = 0, priorOutcomes = [], onTicketOutcome } = options;
   const shiftBudgetExhausted = (): boolean => shiftDeadlineMs !== undefined && now() >= shiftDeadlineMs;
 
   const ingestBacklogTool = tool({
@@ -498,9 +499,13 @@ export function createNightshiftWorkflow(options: {
     description: "Run headless Tirion worker for planned patches or record quarantine/dry-run outcomes.",
     inputSchema: { type: "object", additionalProperties: true },
     execute: async (): Promise<{ outcomes: MorningReportTicket[] }> => {
-      const outcomes: MorningReportTicket[] = [];
+      const outcomes: MorningReportTicket[] = [...priorOutcomes];
+      const finishedIds = new Set(outcomes.map((outcome) => outcome.ticketId));
       let patchesThisCycle = 0;
       for (const plan of state.plans) {
+        if (finishedIds.has(plan.ticketId)) {
+          continue;
+        }
         if (plan.action === "quarantine") {
           outcomes.push({
             ticketId: plan.ticketId,
@@ -637,13 +642,15 @@ export function createNightshiftWorkflow(options: {
           tokenTelemetry: telemetry,
         };
         outcomes.push(ticketOutcome);
+        finishedIds.add(plan.ticketId);
+        state.outcomes = [...outcomes];
         if (onTicketOutcome) {
           await onTicketOutcome(ticketOutcome, [...outcomes]);
         }
 
-        if (shiftHoursPacingEnabled && !shiftBudgetExhausted()) {
-          await sleep(0);
-          await log(`pacing wait complete before next ticket`);
+        if (shiftHoursPacingEnabled && !shiftBudgetExhausted() && cooldownMs > 0) {
+          await sleep(cooldownMs);
+          await log(`pacing wait complete (${cooldownMs}ms) before next ticket`);
         }
       }
       state.outcomes = outcomes;
@@ -775,7 +782,7 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
   const tirionBinary = options.tirionBinary ?? "tirion";
   const now = options.now ?? (() => Date.now());
   const shiftPacingEnabled = shiftHoursRaw > 0 && !dryRun;
-  const shiftDeadlineMs = shiftPacingEnabled ? now() + shiftHoursRaw * 3600_000 : undefined;
+  let shiftDeadlineMs = shiftPacingEnabled ? now() + shiftHoursRaw * 3600_000 : undefined;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolveSleep) => setTimeout(resolveSleep, ms)));
   const gitDiffStat = options.gitDiffStat ?? readGitWorkingTreeDiffStat;
   const logger = new NightshiftLogger(logPath, {
@@ -789,6 +796,26 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
   let output: AgentWorkflowRunOutput | undefined;
   let failure: { failedNodeId: string; errorMessage: string } | undefined;
   let aborted = false;
+
+  const priorOutcomes: MorningReportTicket[] = [];
+  if (options.resume) {
+    await mkdir(dirname(logPath), { recursive: true });
+    const saved = await checkpointStore.load();
+    if (saved?.shift?.deadlineEpochMs !== undefined && shiftPacingEnabled) {
+      shiftDeadlineMs = saved.shift.deadlineEpochMs;
+      const remainingMs = Math.max(0, saved.shift.deadlineEpochMs - now());
+      cycle = saved.shift.cycle ?? 0;
+      await log(`resume loaded checkpoint deadlineRemainingMs=${remainingMs} cycle=${cycle} completedTickets=${saved.shift.outcomes?.length ?? 0}`);
+    }
+    if (Array.isArray(saved?.shift?.outcomes)) {
+      for (const item of saved.shift.outcomes) {
+        if (item !== null && typeof item === "object" && typeof (item as MorningReportTicket).ticketId === "string") {
+          priorOutcomes.push(item as MorningReportTicket);
+        }
+      }
+      state.outcomes = [...priorOutcomes];
+    }
+  }
 
   const abortSignal = options.signal;
   const stopRequested = (): boolean => aborted || abortSignal?.aborted === true;
@@ -821,6 +848,7 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
     retryTicketOnce: true,
     ticketsPerCycle,
     cooldownMs,
+    priorOutcomes,
     onTicketOutcome: async (ticket, allOutcomes) => {
       state.outcomes = allOutcomes;
       await checkpointStore.save({
@@ -884,15 +912,6 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
 
   await mkdir(dirname(logPath), { recursive: true });
   await log(`run ${runId} starting projectKey=${projectKey} branch=${branch} dryRun=${dryRun} shiftHours=${shiftHoursRaw} ticketTimeoutSec=${ticketTimeoutSec} pollMinutes=${pollMinutesRaw} ticketsPerCycle=${ticketsPerCycle} cooldownSec=${cooldownSecRaw} resume=${options.resume === true}`);
-
-  if (options.resume) {
-    const saved = await checkpointStore.load();
-    if (saved?.shift?.deadlineEpochMs !== undefined) {
-      const remainingMs = Math.max(0, saved.shift.deadlineEpochMs - now());
-      cycle = saved.shift.cycle ?? 0;
-      await log(`resume loaded checkpoint deadlineRemainingMs=${remainingMs} cycle=${cycle} completedTickets=${saved.shift.outcomes?.length ?? 0}`);
-    }
-  }
 
   try {
     while (!stopRequested()) {

@@ -57,7 +57,7 @@ export async function runTirionWorker(
   const networkHost = options.networkHost ?? "sonarcloud.io";
   const tirionBinary = options.tirionBinary ?? "tirion";
   const argv = buildTirionArgv(options.prompt, timeoutSec, networkHost);
-  const timeoutMs = (timeoutSec + 15) * 1000;
+  const timeoutMs = timeoutSec * 1000;
 
   const sandbox = new LocalSandbox({
     mode: "local",
@@ -65,6 +65,7 @@ export async function runTirionWorker(
     inheritEnv: false,
     secretEnv: ["SONAR_TOKEN"],
     confineShell: "auto",
+    timeoutMs,
   });
 
   const profile = createShellSubagentProfile({

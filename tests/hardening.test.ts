@@ -238,6 +238,8 @@ test("CLI fails fast when SONAR_TOKEN is missing and exits non-zero with failedN
             "--dry-run",
             "--runs-dir",
             join(workdir, "runs"),
+            "--log-path",
+            join(workdir, "runs", "night-shift.log"),
           ],
           {
             cwd: repoRoot,
@@ -260,6 +262,167 @@ test("CLI fails fast when SONAR_TOKEN is missing and exits non-zero with failedN
         return true;
       },
     );
+  } finally {
+    await rm(workdir, { recursive: true, force: true });
+  }
+});
+
+test("kill-and-resume restores finished tickets and the original shift deadline without redoing completed work", async () => {
+  const workdir = await mkdtemp(join(tmpdir(), "nightwatch-resume-"));
+  const policy = await loadPolicy();
+  const runsDir = join(workdir, "runs");
+  const checkpointPath = join(runsDir, "fixed-run.checkpoint.json");
+  const logPath = join(runsDir, "night-shift.log");
+  const clock = { now: 1_700_000_000_000 };
+  const baseTime = clock.now;
+
+  const okWorker: TirionWorkerFn = async () => ({
+    status: "succeeded",
+    exitCode: 0,
+    timedOut: false,
+    cancelled: false,
+    durationMs: 10,
+    stdout: "",
+    stderr: "",
+    parsed: {
+      session_id: "sess-resume",
+      outcome: { status: "completed" },
+      exit_code: 0,
+      exit_classification: "completed",
+      final_text: "patched",
+      stop_reason: "end_turn",
+      tools: [],
+      permissions: [],
+      sandbox_degraded: false,
+      approval_bypass: false,
+      usage: {
+        turn: { input_tokens: 10, output_tokens: 5, reasoning_output_tokens: 0 },
+      },
+    },
+    parseError: undefined,
+    summary: "patched",
+    rawResultLine: "",
+  });
+
+  try {
+    // First run: one completed ticket, then a graceful stop during the idle wait.
+    let stop = false;
+    const controller = new AbortController();
+    let workerCalls = 0;
+    const countingWorker: TirionWorkerFn = async (options) => {
+      workerCalls += 1;
+      return okWorker(options);
+    };
+
+    const first = await runNightshift({
+      repoRoot: workdir,
+      projectKey: "NLagwal_WMD-NS",
+      repo: "NLagwal/WMD-NS",
+      dryRun: false,
+      branch: "main",
+      runsDir,
+      checkpointPath,
+      logPath,
+      shiftHours: 6,
+      pollMinutes: 15,
+      ticketsPerCycle: 1,
+      cooldownSec: 0,
+      sonarClient: makeMockSonarClient(),
+      tirionWorker: countingWorker,
+      policy,
+      now: () => clock.now,
+      sleep: async (ms) => {
+        // Advance the clock into the idle wait, then stop the shift.
+        clock.now += ms + 1;
+        stop = true;
+        controller.abort();
+      },
+      signal: controller.signal,
+    });
+
+    assert.equal(stop, true);
+    assert.equal(workerCalls, 1);
+    assert.equal(first.status, "succeeded");
+
+    // Checkpoint holds the finished ticket and the original shift deadline.
+    const saved = JSON.parse(await readFile(checkpointPath, "utf8")) as {
+      shift?: { deadlineEpochMs?: number; cycle?: number; outcomes?: Array<{ ticketId: string }> };
+    };
+    assert.ok(saved.shift);
+    assert.equal(saved.shift.deadlineEpochMs, baseTime + 6 * 3_600_000);
+    assert.equal(saved.shift.outcomes?.length, 1);
+    const finishedTicketId = saved.shift.outcomes?.[0]?.ticketId;
+    assert.ok(finishedTicketId);
+
+    // Resume a day later: the finished ticket must not be re-run and the deadline stays fixed.
+    clock.now = baseTime + 2 * 3_600_000;
+    workerCalls = 0;
+    let resumeSleeps = 0;
+    const resumeController = new AbortController();
+    const resumed = await runNightshift({
+      repoRoot: workdir,
+      projectKey: "NLagwal_WMD-NS",
+      repo: "NLagwal/WMD-NS",
+      dryRun: false,
+      branch: "main",
+      runsDir,
+      checkpointPath,
+      logPath,
+      shiftHours: 6,
+      pollMinutes: 15,
+      ticketsPerCycle: 1,
+      cooldownSec: 0,
+      resume: true,
+      sonarClient: {
+        async fetchOpenIssues() {
+          return {
+            total: 2,
+            issues: [
+              {
+                key: "ISSUE-1",
+                rule: "typescript:S1234",
+                severity: "MAJOR",
+                component: "NLagwal_WMD-NS:src/app.ts",
+                project: "NLagwal_WMD-NS",
+                message: "Fix something small in src/app.ts",
+                status: "OPEN",
+              },
+              {
+                key: "ISSUE-2",
+                rule: "typescript:S5678",
+                severity: "MAJOR",
+                component: "NLagwal_WMD-NS:auth/login.ts",
+                project: "NLagwal_WMD-NS",
+                message: "Avoid risky change in auth/login.ts",
+                status: "OPEN",
+              },
+            ],
+          };
+        },
+        async fetchSecurityHotspots() {
+          return { paging: { total: 0 }, hotspots: [] };
+        },
+      },
+      tirionWorker: countingWorker,
+      policy,
+      now: () => clock.now,
+      sleep: async () => {
+        resumeSleeps += 1;
+        resumeController.abort();
+      },
+      signal: resumeController.signal,
+    });
+
+    assert.equal(workerCalls, 0);
+    assert.equal(resumeSleeps, 1);
+    assert.equal(resumed.status, "succeeded");
+    const resumedTickets = resumed.report.tickets;
+    assert.equal(resumedTickets.filter((t) => t.ticketId === finishedTicketId).length, 1);
+    assert.ok(resumedTickets.some((t) => t.ticketId !== finishedTicketId));
+
+    const logText = await readFile(logPath, "utf8");
+    assert.match(logText, /resume loaded checkpoint deadlineRemainingMs=14400000\b/);
+    assert.match(logText, /completedTickets=1/);
   } finally {
     await rm(workdir, { recursive: true, force: true });
   }

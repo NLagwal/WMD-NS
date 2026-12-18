@@ -123,7 +123,7 @@ test("runTirionWorker resolves to timed_out when the worker exceeds its timeout"
     const result = await runTirionWorker({
       repoRoot: stub.dir,
       prompt: "sleep",
-      timeoutSec: -14.8,
+      timeoutSec: 0.2,
       tirionBinary: stub.binary,
       env: { STUB_MODE: "sleep" },
     });

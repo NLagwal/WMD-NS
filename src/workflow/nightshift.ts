@@ -931,6 +931,7 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
       cycle += 1;
       const cycleStartedAt = now();
       Object.assign(state, createInitialState(runId));
+      state.outcomes = [...priorOutcomes];
       output = await runOnce(abortSignal);
       if (state.outcomes.length > 0) {
         const completed = state.outcomes.filter((outcome) => outcome.action !== "planned");

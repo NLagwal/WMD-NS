@@ -128,7 +128,7 @@ export async function inspectTicketChanges(
       changedPaths.add(normalized);
     }
   }
-  const sortedChangedPaths = [...changedPaths].sort();
+  const sortedChangedPaths = [...changedPaths].sort((a, b) => a.localeCompare(b));
   return { changedPaths: sortedChangedPaths, currentModified, currentUntracked };
 }
 

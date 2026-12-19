@@ -1,5 +1,7 @@
+import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import {
   AgentWorkflowRunner,
   OmegaRuntime,
@@ -15,6 +17,7 @@ import type {
   AgentWorkflowRunOutput,
   AgentWorkflowStreamEvent,
   JsonObject,
+  JsonValue,
   OmegaWorkflow,
   ToolDefinition,
 } from "@future-agi/omega-core";
@@ -24,13 +27,32 @@ import { evaluatePatchPolicy, loadPolicy } from "../policy/policy.ts";
 import type { Policy } from "../policy/policy.ts";
 import { AtomicCheckpointStore } from "../recovery/checkpoint.ts";
 import type { CheckpointData, CheckpointShiftState, TicketState } from "../recovery/checkpoint.ts";
-import { readGitWorkingTreeDiffStat } from "../recovery/git-diff.ts";
+import { readGitStateSnapshot, readGitWorkingTreeDiffStat } from "../recovery/git-diff.ts";
 import type { GitDiffStatFn } from "../recovery/git-diff.ts";
-import { SonarClient } from "../sonar/client.ts";
-import type { SonarHotspot, SonarIssue } from "../sonar/client.ts";
+import {
+  captureWorkspaceBaseline,
+  commitTicketChanges,
+  inspectTicketChanges,
+  revertTicketChanges,
+  runShellTestCommand,
+} from "../recovery/workspace.ts";
+import type { RunTestCommandFn, WorkspaceBaseline } from "../recovery/workspace.ts";
+const execFileAsync = promisify(execFile);
+import { SonarClient, SonarClientError } from "../sonar/client.ts";
+import type { QualityGateCondition, QualityGateResult, SonarHotspot, SonarIssue } from "../sonar/client.ts";
 import { generateTicketId } from "../tickets/id.ts";
 import { runTirionWorker } from "../workers/tirion.ts";
 import type { TirionWorkerResult } from "../workers/tirion.ts";
+
+export const NIGHTSHIFT_ROLES = {
+  ingest_backlog: "BacklogTriage",
+  plan_patch: "PolicyPlan",
+  execute_fix: "TirionRemediation",
+  verify_gate: "GatekeeperVerifier",
+  compile_morning_report: "MorningBriefing",
+} as const;
+
+export type NightshiftRole = (typeof NIGHTSHIFT_ROLES)[keyof typeof NIGHTSHIFT_ROLES];
 
 export interface SonarClientLike {
   fetchOpenIssues(
@@ -41,6 +63,11 @@ export interface SonarClientLike {
     projectKey: string,
     options?: { pageSize?: number; page?: number; branch?: string; pullRequest?: string },
   ): Promise<{ paging: { total: number }; hotspots: SonarHotspot[] }>;
+  fetchQualityGateStatus?(options: {
+    projectKey: string;
+    branch?: string;
+    pullRequest?: string;
+  }): Promise<QualityGateResult>;
 }
 
 export type TirionWorkerFn = (options: {
@@ -74,10 +101,63 @@ export interface NightshiftOptions {
   cooldownSec?: number;
   logPath?: string;
   gitDiffStat?: GitDiffStatFn;
+  gitStateSnapshot?: (repoRoot: string) => Promise<string | undefined>;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   signal?: AbortSignal;
+  /** When set, Node runs this test command after a non-empty edit; failures revert only that ticket. */
+  testCmd?: string;
+  testTimeoutMs?: number;
+  runTestCommand?: RunTestCommandFn;
+  /** Commit each ticket's verified changes on the current branch so diff stats stay per-ticket. */
+  perTicketCommit?: boolean;
+  /** Opt-in: push the shift branch, open a draft PR, and poll the SonarCloud Quality Gate. */
+  openDraftPr?: boolean;
+  baseBranch?: string;
+  pushBranch?: (repoRoot: string, branch: string) => Promise<void>;
+  ensureDraftPr?: (repoRoot: string, request: DraftPrRequest) => Promise<DraftPrInfo | undefined>;
+  qualityGatePollAttempts?: number;
+  qualityGatePollIntervalMs?: number;
 }
+
+export interface DraftPrRequest {
+  branch: string;
+  base: string;
+  title: string;
+  body: string;
+}
+
+export type DraftPrInfo = {
+  url: string;
+  number?: number;
+  created: boolean;
+  draft: boolean;
+};
+
+export type QualityGateReport = {
+  verdict: "PASSED" | "FAILED" | "NOT_COMPUTED";
+  status: QualityGateResult["status"];
+  readyForMerge: boolean;
+  attempts: number;
+  conditions: QualityGateCondition[];
+  failingConditions: string[];
+  reason?: string;
+};
+
+function toJsonValue(value: unknown): JsonValue {
+  return JSON.parse(JSON.stringify(value)) as JsonValue;
+}
+
+export type TestVerification = {
+  status: "passed" | "failed" | "not_run";
+  command?: string;
+  exitCode?: number;
+  timedOut?: boolean;
+  durationMs?: number;
+  revertedPaths?: string[];
+  reason?: string;
+  outputExcerpt?: string;
+};
 
 export type TokenTelemetry = {
   inputTokens: number;
@@ -98,13 +178,14 @@ export type MorningReportTicket = {
   rule: string;
   filePath: string;
   severity: string;
-  action: "patched" | "quarantined" | "failed" | "planned";
+  action: "patched" | "no_change" | "quarantined" | "failed" | "planned";
   reasons: string[];
   workerStatus?: string;
   workerSummary?: string;
   prUrl?: string;
   diffStats?: PatchDiffStats;
   tokenTelemetry?: TokenTelemetry;
+  testVerification?: TestVerification;
 };
 
 export type PolicyJson = {
@@ -128,6 +209,8 @@ export type MorningReport = {
     failedNodeId: string;
     errorMessage: string;
   };
+  draftPr?: DraftPrInfo;
+  qualityGate?: QualityGateReport;
   telemetry: {
     tokens: TokenTelemetry;
     pricing: "unpriced";
@@ -136,6 +219,7 @@ export type MorningReport = {
   summary: {
     total: number;
     patched: number;
+    no_change: number;
     quarantined: number;
     failed: number;
     planned: number;
@@ -247,6 +331,8 @@ function summarizeReport(
   tickets: MorningReportTicket[],
   tokens: TokenTelemetry,
   failure?: { failedNodeId: string; errorMessage: string },
+  draftPr?: DraftPrInfo,
+  qualityGate?: QualityGateReport,
 ): MorningReport {
   return {
     runId,
@@ -258,6 +344,8 @@ function summarizeReport(
     policy,
     tickets,
     ...(failure !== undefined ? { failure } : {}),
+    ...(draftPr !== undefined ? { draftPr } : {}),
+    ...(qualityGate !== undefined ? { qualityGate } : {}),
     telemetry: {
       tokens,
       pricing: "unpriced",
@@ -266,6 +354,7 @@ function summarizeReport(
     summary: {
       total: tickets.length,
       patched: tickets.filter((t) => t.action === "patched").length,
+      no_change: tickets.filter((t) => t.action === "no_change").length,
       quarantined: tickets.filter((t) => t.action === "quarantined").length,
       failed: tickets.filter((t) => t.action === "failed").length,
       planned: tickets.filter((t) => t.action === "planned").length,
@@ -295,11 +384,34 @@ function renderMorningReportMarkdown(report: MorningReport): string {
     );
   }
 
+  if (report.qualityGate || report.draftPr) {
+    lines.push("## Draft PR & Quality Gate", "");
+    if (report.draftPr) {
+      lines.push(
+        `- Draft PR: ${report.draftPr.url} (created: ${report.draftPr.created ? "yes" : "no"}, draft: ${report.draftPr.draft ? "yes" : "no"})`,
+      );
+    }
+    if (report.qualityGate) {
+      const gate = report.qualityGate;
+      lines.push(
+        `- Quality Gate verdict: ${gate.verdict} (status: ${gate.status}, ready for merge: ${gate.readyForMerge ? "yes" : "no"}, attempts: ${gate.attempts})`,
+      );
+      if (gate.reason) {
+        lines.push(`- Quality Gate note: ${gate.reason}`);
+      }
+      if (gate.failingConditions.length > 0) {
+        lines.push(`- Failing conditions: ${gate.failingConditions.join("; ")}`);
+      }
+    }
+    lines.push("");
+  }
+
   lines.push(
     "## Summary",
     "",
     `- Total: ${report.summary.total}`,
     `- Patched: ${report.summary.patched}`,
+    `- No change: ${report.summary.no_change}`,
     `- Quarantined: ${report.summary.quarantined}`,
     `- Failed: ${report.summary.failed}`,
     `- Planned: ${report.summary.planned}`,
@@ -344,6 +456,8 @@ function recordTicketStates(tickets: MorningReportTicket[]): Record<string, Tick
   for (const ticket of tickets) {
     if (ticket.action === "patched") {
       ticketStates[ticket.ticketId] = "patched";
+    } else if (ticket.action === "no_change") {
+      ticketStates[ticket.ticketId] = "no_change";
     } else if (ticket.action === "quarantined") {
       ticketStates[ticket.ticketId] = "quarantined";
     } else if (ticket.action === "failed") {
@@ -365,6 +479,8 @@ function mapCheckpointToData(
   for (const ticket of tickets) {
     if (ticket.action === "patched") {
       ticketStates[ticket.ticketId] = "patched";
+    } else if (ticket.action === "no_change") {
+      ticketStates[ticket.ticketId] = "no_change";
     } else if (ticket.action === "quarantined") {
       ticketStates[ticket.ticketId] = "quarantined";
     } else if (ticket.action === "failed") {
@@ -399,8 +515,14 @@ export function createNightshiftWorkflow(options: {
   state: WorkflowState;
   log: (message: string) => Promise<void>;
   gitDiffStat: GitDiffStatFn;
+  gitStateSnapshot: (repoRoot: string) => Promise<string | undefined>;
+  testCmd?: string;
+  testTimeoutMs: number;
+  runTestCommand?: RunTestCommandFn;
+  perTicketCommit?: boolean;
   now: () => number;
   sleep: (ms: number) => Promise<void>;
+  signal?: AbortSignal;
   shiftDeadlineMs: number | undefined;
   shiftHoursPacingEnabled: boolean;
   retryTicketOnce?: boolean;
@@ -410,8 +532,86 @@ export function createNightshiftWorkflow(options: {
   onTicketOutcome?: (ticket: MorningReportTicket, allOutcomes: MorningReportTicket[]) => Promise<void>;
   logger?: NightshiftLogger;
 }): OmegaWorkflow {
-  const { repoRoot, projectKey, repo, dryRun, branch, pullRequest, policy, sonarClient, tirionWorker, ticketTimeoutSec, tirionBinary, state, log, gitDiffStat, now, sleep, shiftDeadlineMs, shiftHoursPacingEnabled, retryTicketOnce = false, ticketsPerCycle = Number.POSITIVE_INFINITY, cooldownMs = 0, priorOutcomes = [], onTicketOutcome } = options;
+  const { repoRoot, projectKey, repo, dryRun, branch, pullRequest, policy, sonarClient, tirionWorker, ticketTimeoutSec, tirionBinary, state, log, gitDiffStat, gitStateSnapshot, testTimeoutMs, runTestCommand, now, sleep, signal, shiftDeadlineMs, shiftHoursPacingEnabled, retryTicketOnce = false, ticketsPerCycle = Number.POSITIVE_INFINITY, cooldownMs = 0, priorOutcomes = [], onTicketOutcome } = options;
   const shiftBudgetExhausted = (): boolean => shiftDeadlineMs !== undefined && now() >= shiftDeadlineMs;
+  const normalizedTestCmd = options.testCmd?.trim();
+  const testGateEnabled = normalizedTestCmd !== undefined && normalizedTestCmd.length > 0;
+  const perTicketCommit = options.perTicketCommit ?? testGateEnabled;
+  const executeTestCommand: RunTestCommandFn = options.runTestCommand ?? runShellTestCommand;
+
+  const isTransientSonarError = (error: unknown): boolean => {
+    if (error instanceof SonarClientError) {
+      if (error.statusCode === undefined) {
+        return true;
+      }
+      return error.statusCode >= 500 || error.statusCode === 429 || error.statusCode === 408;
+    }
+    if (error instanceof Error) {
+      const message = error.message.toLowerCase();
+      return (
+        message.includes("fetch failed") ||
+        message.includes("network") ||
+        message.includes("timed out") ||
+        message.includes("econnreset") ||
+        message.includes("etimedout")
+      );
+    }
+    return false;
+  };
+
+  const waitForRetry = async (delayMs: number): Promise<void> => {
+    if (signal?.aborted) {
+      throw new Error("retry aborted");
+    }
+    if (signal === undefined) {
+      await sleep(delayMs);
+      return;
+    }
+    let onAbort: (() => void) | undefined;
+    const abortPromise = new Promise<never>((_, reject) => {
+      onAbort = () => {
+        reject(new Error("retry aborted"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    try {
+      await Promise.race([sleep(delayMs), abortPromise]);
+    } finally {
+      if (onAbort !== undefined) {
+        signal.removeEventListener("abort", onAbort);
+      }
+    }
+    if (signal.aborted) {
+      throw new Error("retry aborted");
+    }
+  };
+
+  const withSonarRetry = async <T>(
+    label: string,
+    operation: () => Promise<T>,
+    maxRetries = 3,
+    baseDelayMs = 500,
+    maxDelayMs = 8000,
+  ): Promise<T> => {
+    let attempt = 0;
+    for (;;) {
+      if (signal?.aborted) {
+        throw new Error(`sonar fetch aborted before ${label}`);
+      }
+      try {
+        return await operation();
+      } catch (error) {
+        if (!isTransientSonarError(error) || attempt >= maxRetries) {
+          throw error;
+        }
+        const delayMs = Math.min(maxDelayMs, baseDelayMs * 2 ** attempt);
+        attempt += 1;
+        const reason = error instanceof Error ? error.message : String(error);
+        await log(`sonar fetch retry label=${label} attempt=${attempt}/${maxRetries} delayMs=${delayMs} error=${reason}`);
+        await waitForRetry(delayMs);
+      }
+    }
+  };
 
   const ingestBacklogTool = tool({
     name: "ingest_backlog",
@@ -420,15 +620,15 @@ export function createNightshiftWorkflow(options: {
     execute: async (): Promise<{ backlog: BacklogItem[] }> => {
       const sonarQuery = { branch, ...(pullRequest !== undefined ? { pullRequest } : {}) };
       const [issuesResponseRaw, hotspotsResponse] = await Promise.all([
-        sonarClient.fetchOpenIssues(projectKey, sonarQuery),
-        sonarClient.fetchSecurityHotspots(projectKey, sonarQuery),
+        withSonarRetry("open_issues", () => sonarClient.fetchOpenIssues(projectKey, sonarQuery)),
+        withSonarRetry("security_hotspots", () => sonarClient.fetchSecurityHotspots(projectKey, sonarQuery)),
       ]);
       const issuesResponse =
         issuesResponseRaw.total === 0 &&
         issuesResponseRaw.issues.length === 0 &&
         pullRequest === undefined &&
         (branch === "main" || branch === "master")
-          ? await sonarClient.fetchOpenIssues(projectKey, {})
+          ? await withSonarRetry("open_issues_fallback", () => sonarClient.fetchOpenIssues(projectKey, {}))
           : issuesResponseRaw;
 
       const backlog: BacklogItem[] = [];
@@ -588,6 +788,10 @@ export function createNightshiftWorkflow(options: {
         ].join("\n");
 
         await log(`starting ticket ${plan.ticketId.slice(0, 12)} issue=${plan.issueKey} rule=${plan.rule} file=${plan.filePath} timeoutSec=${ticketTimeoutSec}`);
+        const beforeSnapshot = await gitStateSnapshot(repoRoot);
+        const workspaceBaseline: WorkspaceBaseline | undefined = testGateEnabled
+          ? await captureWorkspaceBaseline(repoRoot)
+          : undefined;
         let workerResult = await tirionWorker({
           repoRoot,
           prompt,
@@ -614,22 +818,88 @@ export function createNightshiftWorkflow(options: {
           parsed.outcome.status === "completed" &&
           parsed.exit_code === 0;
 
-        const actual = succeeded ? await gitDiffStat(repoRoot) : undefined;
+        const afterSnapshot = await gitStateSnapshot(repoRoot);
+        const noDiffDetected =
+          succeeded &&
+          beforeSnapshot !== undefined &&
+          afterSnapshot !== undefined &&
+          beforeSnapshot === afterSnapshot;
         const telemetry = addUsageToTelemetry(emptyTokenTelemetry(), parsed);
 
-        const action = succeeded ? "patched" : "failed";
+        let action: MorningReportTicket["action"] = !succeeded ? "failed" : noDiffDetected ? "no_change" : "patched";
+        let testVerification: TestVerification | undefined;
+        let testFailureReason: string | undefined;
+        let revertedPaths: string[] = [];
+        let actual: { files: number; diffLines: number } | undefined;
+
+        if (succeeded && action === "patched" && testGateEnabled && workspaceBaseline !== undefined) {
+          const changes = await inspectTicketChanges(repoRoot, workspaceBaseline);
+          if (changes.changedPaths.length === 0) {
+            action = "no_change";
+            testVerification = { status: "not_run", reason: "no edits detected after worker run" };
+          } else {
+            const testStarted = now();
+            const testResult = await executeTestCommand(repoRoot, normalizedTestCmd, testTimeoutMs, signal);
+            const testDurationMs = Math.max(0, now() - testStarted);
+            const excerpt = `${testResult.stderr}\n${testResult.stdout}`.trim().replace(/\s+/g, " ").slice(0, 240);
+            if (testResult.exitCode !== 0 || testResult.timedOut) {
+              const detail = testResult.timedOut ? `timed out after ${testTimeoutMs}ms` : `exit_code=${testResult.exitCode}`;
+              testFailureReason = `test verification failed (${detail})${excerpt ? `: ${excerpt}` : ""}`;
+              revertedPaths = await revertTicketChanges(repoRoot, workspaceBaseline, changes);
+              action = "quarantined";
+              testVerification = {
+                status: "failed",
+                command: normalizedTestCmd,
+                exitCode: testResult.exitCode,
+                timedOut: testResult.timedOut,
+                durationMs: testDurationMs,
+                revertedPaths,
+                reason: testFailureReason,
+                ...(excerpt ? { outputExcerpt: excerpt } : {}),
+              };
+              await log(`test verification failed ticket=${plan.ticketId.slice(0, 12)} ${detail} reverted=${revertedPaths.length} paths=${revertedPaths.join(",") || "none"}`);
+            } else {
+              testVerification = {
+                status: "passed",
+                command: normalizedTestCmd,
+                exitCode: testResult.exitCode,
+                timedOut: false,
+                durationMs: testDurationMs,
+              };
+              await log(`test verification passed ticket=${plan.ticketId.slice(0, 12)} exit_code=0 durationMs=${testDurationMs}`);
+            }
+          }
+        }
+
+        if (succeeded && action === "patched") {
+          actual = await gitDiffStat(repoRoot);
+          if (perTicketCommit && !dryRun && testVerification?.status === "passed" && workspaceBaseline !== undefined) {
+            const changes = await inspectTicketChanges(repoRoot, workspaceBaseline);
+            const commit = await commitTicketChanges(
+              repoRoot,
+              changes.changedPaths,
+              `nightwatch(${plan.ticketId.slice(0, 12)}): ${plan.issueKey} ${plan.rule} in ${plan.filePath}`,
+            );
+            if (commit !== undefined) {
+              await log(`per-ticket commit ticket=${plan.ticketId.slice(0, 12)} hash=${commit.commitHash} files=${commit.paths.length}`);
+            }
+          }
+        }
         const failureReason =
           workerResult.parseError ??
           (parsed
             ? `tirion outcome=${parsed.outcome.status} exit_code=${parsed.exit_code} stop_reason=${parsed.stop_reason} final_text=${parsed.final_text}`
             : undefined) ??
           (workerResult.summary || `worker status: ${workerResult.status}`);
+        const noChangeReason =
+          "worker completed with exit_code=0 but made zero target-repo edits (git state unchanged)";
 
         const stderrHint = !succeeded && workerResult.stderr.trim()
           ? ` stderr=${workerResult.stderr.trim().replace(/\s+/g, " ").slice(0, 240)}`
           : "";
+        const finishedReason = action === "no_change" ? noChangeReason : testFailureReason ?? failureReason;
         await log(
-          `finished ticket ${plan.ticketId.slice(0, 12)} status=${workerResult.status} action=${action} durationMs=${workerResult.durationMs} reason=${failureReason}${stderrHint}`,
+          `finished ticket ${plan.ticketId.slice(0, 12)} status=${workerResult.status} action=${action} durationMs=${workerResult.durationMs} reason=${finishedReason}${stderrHint}`,
         );
 
         const ticketOutcome: MorningReportTicket = {
@@ -639,9 +909,13 @@ export function createNightshiftWorkflow(options: {
           filePath: plan.filePath,
           severity: plan.severity,
           action,
-          reasons: succeeded
-            ? plan.reasons
-            : [failureReason],
+          reasons: testFailureReason !== undefined
+            ? [testFailureReason]
+            : !succeeded
+              ? [failureReason]
+              : noDiffDetected
+                ? [noChangeReason]
+                : plan.reasons,
           workerStatus: workerResult.status,
           workerSummary: workerResult.summary,
           diffStats: {
@@ -649,6 +923,7 @@ export function createNightshiftWorkflow(options: {
             actual: actual ?? null,
           },
           tokenTelemetry: telemetry,
+          ...(testVerification !== undefined ? { testVerification } : {}),
         };
         outcomes.push(ticketOutcome);
         finishedIds.add(plan.ticketId);
@@ -691,7 +966,7 @@ export function createNightshiftWorkflow(options: {
     name: "compile_morning_report",
     description: "Compile the morning report JSON and Markdown from verified ticket outcomes.",
     inputSchema: { type: "object", additionalProperties: true },
-    execute: async (): Promise<{ report: MorningReport; markdown: string }> => {
+    execute: async (): Promise<JsonValue> => {
       let totalTokens = emptyTokenTelemetry();
       for (const ticket of state.outcomes) {
         if (!ticket.tokenTelemetry) continue;
@@ -716,7 +991,7 @@ export function createNightshiftWorkflow(options: {
       );
       state.report = report;
       const markdown = renderMorningReportMarkdown(report);
-      return { report, markdown };
+      return { report: toJsonValue(report), markdown };
     },
   });
 
@@ -725,12 +1000,41 @@ export function createNightshiftWorkflow(options: {
     name: "NightWatch Nightshift Workflow",
     description: "Ingest SonarQube backlog, plan and execute policy-guarded fixes, verify gates, and compile a morning report.",
     outputNodeId: "compile_morning_report",
+    metadata: {
+      roles: [...Object.values(NIGHTSHIFT_ROLES)],
+      handoffs: [
+        { from: NIGHTSHIFT_ROLES.ingest_backlog, to: NIGHTSHIFT_ROLES.plan_patch, nodeId: "ingest_backlog" },
+        { from: NIGHTSHIFT_ROLES.plan_patch, to: NIGHTSHIFT_ROLES.execute_fix, nodeId: "plan_patch" },
+        { from: NIGHTSHIFT_ROLES.execute_fix, to: NIGHTSHIFT_ROLES.verify_gate, nodeId: "execute_fix" },
+        { from: NIGHTSHIFT_ROLES.verify_gate, to: NIGHTSHIFT_ROLES.compile_morning_report, nodeId: "verify_gate" },
+      ],
+    },
     steps: [
-      toolStep("ingest_backlog", ingestBacklogTool, { label: "Ingest backlog" }),
-      toolStep("plan_patch", planPatchTool, { label: "Plan patch" }),
-      toolStep("execute_fix", executeFixTool, { label: "Execute fix" }),
-      toolStep("verify_gate", verifyGateTool, { label: "Verify gate" }),
-      toolStep("compile_morning_report", compileMorningReportTool, { label: "Compile morning report" }),
+      toolStep("ingest_backlog", ingestBacklogTool, {
+        label: "BacklogTriage: ingest backlog",
+        description: "Role BacklogTriage produces a deterministic typed backlog.",
+        config: { role: NIGHTSHIFT_ROLES.ingest_backlog, nextRole: NIGHTSHIFT_ROLES.plan_patch },
+      }),
+      toolStep("plan_patch", planPatchTool, {
+        label: "PolicyPlan: plan patch",
+        description: "Role PolicyPlan evaluates guardrails into typed patch plans.",
+        config: { role: NIGHTSHIFT_ROLES.plan_patch, nextRole: NIGHTSHIFT_ROLES.execute_fix },
+      }),
+      toolStep("execute_fix", executeFixTool, {
+        label: "TirionRemediation: execute fix",
+        description: "Role TirionRemediation runs headless Tirion workers and verifies per-ticket outcomes.",
+        config: { role: NIGHTSHIFT_ROLES.execute_fix, nextRole: NIGHTSHIFT_ROLES.verify_gate },
+      }),
+      toolStep("verify_gate", verifyGateTool, {
+        label: "GatekeeperVerifier: verify gate",
+        description: "Role GatekeeperVerifier enforces policy and verdict gates.",
+        config: { role: NIGHTSHIFT_ROLES.verify_gate, nextRole: NIGHTSHIFT_ROLES.compile_morning_report },
+      }),
+      toolStep("compile_morning_report", compileMorningReportTool, {
+        label: "MorningBriefing: compile morning report",
+        description: "Role MorningBriefing compiles the typed Morning Report and Markdown.",
+        config: { role: NIGHTSHIFT_ROLES.compile_morning_report },
+      }),
     ],
     edges: [
       workflowEdge("ingest_backlog", "plan_patch"),
@@ -745,12 +1049,183 @@ export function createNightshiftWorkflow(options: {
   return workflow;
 }
 
+export function describeQualityGateCondition(condition: QualityGateCondition): string {
+  const comparator = condition.comparator ?? "";
+  const threshold = condition.errorThreshold ?? "";
+  const actual = condition.actualValue ?? "n/a";
+  const parts = [condition.metric];
+  if (comparator && threshold) {
+    parts.push(`${actual} vs ${comparator} ${threshold}`);
+  } else {
+    parts.push(`actual=${actual}`);
+  }
+  parts.push(condition.status);
+  return parts.join(" ");
+}
+
+export function summarizeQualityGate(
+  result: QualityGateResult,
+  attempts: number,
+): QualityGateReport {
+  const conditions = result.computed ? result.conditions : [];
+  const failingConditions = conditions
+    .filter((condition) => condition.status !== "OK")
+    .map((condition) => describeQualityGateCondition(condition));
+  if (!result.computed) {
+    return {
+      verdict: "NOT_COMPUTED",
+      status: "NOT_COMPUTED",
+      readyForMerge: false,
+      attempts,
+      conditions,
+      failingConditions,
+      ...(result.reason ? { reason: result.reason } : {}),
+    };
+  }
+  const passed = result.passed && result.status === "OK";
+  return {
+    verdict: passed ? "PASSED" : "FAILED",
+    status: result.status,
+    readyForMerge: passed,
+    attempts,
+    conditions,
+    failingConditions,
+    ...(!passed && failingConditions.length === 0
+      ? { reason: `quality gate returned status=${result.status} with no failing conditions listed` }
+      : {}),
+  };
+}
+
+async function defaultPushBranch(repoRoot: string, branch: string): Promise<void> {
+  try {
+    const local = await execFileAsync("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`], {
+      cwd: repoRoot,
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    if (local.stdout.trim().length > 0) {
+      await execFileAsync("git", ["push", "-u", "origin", branch], {
+        cwd: repoRoot,
+        maxBuffer: 4 * 1024 * 1024,
+      });
+      return;
+    }
+  } catch {
+    // Branch does not exist locally yet; fall through to HEAD:refs/heads/<branch>.
+  }
+  await execFileAsync("git", ["push", "-u", "origin", `HEAD:refs/heads/${branch}`], {
+    cwd: repoRoot,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+}
+
+async function defaultEnsureDraftPr(
+  repoRoot: string,
+  request: DraftPrRequest,
+): Promise<DraftPrInfo | undefined> {
+  const existing = await execFileAsync("gh", ["pr", "list", "--head", request.branch, "--json", "url,number,state"], {
+    cwd: repoRoot,
+    maxBuffer: 4 * 1024 * 1024,
+  });
+  const parsed = JSON.parse(existing.stdout) as Array<{ url?: string; number?: number; state?: string }>;
+  const openPr = parsed.find((item) => item.state === "OPEN" && typeof item.url === "string");
+  if (openPr?.url !== undefined) {
+    return {
+      url: openPr.url,
+      ...(typeof openPr.number === "number" ? { number: openPr.number } : {}),
+      created: false,
+      draft: false,
+    };
+  }
+  const created = await execFileAsync(
+    "gh",
+    ["pr", "create", "--draft", "--base", request.base, "--head", request.branch, "--title", request.title, "--body", request.body],
+    { cwd: repoRoot, maxBuffer: 4 * 1024 * 1024 },
+  );
+  const url = created.stdout.trim().split(/\s+/).find((token: string) => token.startsWith("http")) ?? created.stdout.trim();
+  if (!url.startsWith("http")) {
+    return undefined;
+  }
+  return { url, created: true, draft: true };
+}
+
+async function pollQualityGate(
+  client: SonarClientLike,
+  options: {
+    projectKey: string;
+    branch: string;
+    pullRequest?: string;
+    attempts: number;
+    intervalMs: number;
+    sleep: (ms: number) => Promise<void>;
+    signal?: AbortSignal;
+  },
+): Promise<QualityGateReport> {
+  const fetchGate = client.fetchQualityGateStatus;
+  if (fetchGate === undefined) {
+    return summarizeQualityGate(
+      {
+        computed: false,
+        status: "NOT_COMPUTED",
+        passed: false,
+        conditions: [],
+        reason: "sonar client does not expose fetchQualityGateStatus",
+      },
+      0,
+    );
+  }
+  const maxAttempts = Math.max(1, Math.floor(options.attempts));
+  let lastReport: QualityGateReport | undefined;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    if (options.signal?.aborted) break;
+    try {
+      const result = await fetchGate.call(client, {
+        projectKey: options.projectKey,
+        branch: options.branch,
+        ...(options.pullRequest !== undefined ? { pullRequest: options.pullRequest } : {}),
+      });
+      lastReport = summarizeQualityGate(result, attempt);
+      if (lastReport.verdict !== "NOT_COMPUTED") {
+        return lastReport;
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      lastReport = summarizeQualityGate(
+        {
+          computed: false,
+          status: "NOT_COMPUTED",
+          passed: false,
+          conditions: [],
+          reason: `quality gate fetch failed: ${message}`,
+        },
+        attempt,
+      );
+    }
+    if (attempt < maxAttempts) {
+      await options.sleep(options.intervalMs * attempt);
+    }
+  }
+  return (
+    lastReport ??
+    summarizeQualityGate(
+      {
+        computed: false,
+        status: "NOT_COMPUTED",
+        passed: false,
+        conditions: [],
+        reason: "quality gate polling aborted before any attempt",
+      },
+      0,
+    )
+  );
+}
+
 export async function runNightshift(options: NightshiftOptions): Promise<NightshiftRunResult> {
   const repoRoot = resolve(options.repoRoot);
   const projectKey = options.projectKey;
   const repo = options.repo ?? repoRoot;
   const dryRun = options.dryRun ?? false;
   const branch = options.branch ?? "main";
+  const effectiveBranch = branch;
   const policy = options.policy ?? (await loadPolicy());
   const runsDir = options.runsDir ?? join(repoRoot, ".nightwatch", "runs");
   const runId = `nightshift-${Date.now()}`;
@@ -790,6 +1265,7 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
   let shiftDeadlineMs = shiftPacingEnabled ? now() + shiftHoursRaw * 3600_000 : undefined;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolveSleep) => setTimeout(resolveSleep, ms)));
   const gitDiffStat = options.gitDiffStat ?? readGitWorkingTreeDiffStat;
+  const gitStateSnapshot = options.gitStateSnapshot ?? readGitStateSnapshot;
   const logger = new NightshiftLogger(logPath, {
     secrets: [process.env.SONAR_TOKEN ?? "", process.env.GITHUB_TOKEN ?? "", process.env.GH_TOKEN ?? ""],
   });
@@ -854,8 +1330,14 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
     state,
     log,
     gitDiffStat,
+    gitStateSnapshot,
+    testTimeoutMs: options.testTimeoutMs ?? 120_000,
+    ...(options.testCmd !== undefined ? { testCmd: options.testCmd } : {}),
+    ...(options.runTestCommand !== undefined ? { runTestCommand: options.runTestCommand } : {}),
+    ...(options.perTicketCommit !== undefined ? { perTicketCommit: options.perTicketCommit } : {}),
     now,
     sleep,
+    ...(abortSignal !== undefined ? { signal: abortSignal } : {}),
     shiftDeadlineMs: shiftPacingEnabled ? shiftDeadlineMs : undefined,
     shiftHoursPacingEnabled: false,
     retryTicketOnce: true,
@@ -897,7 +1379,7 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
             outcomes: state.outcomes.filter((outcome) => outcome.action !== "planned"),
           }),
         );
-        await log(`checkpoint phase=${event.checkpoint.phase} completed=${event.checkpoint.completedNodeIds.join(",") || "none"}`);
+        await log(`checkpoint phase=${event.checkpoint.phase} completed=${event.checkpoint.completedNodeIds.join(",") || "none"}${event.checkpoint.phase === "failed" ? ` preservedTickets=${state.outcomes.filter((outcome) => outcome.action !== "planned").length}` : ""}`);
       }
       if (event.kind === "workflow.step.failed") {
         const failedNodeId = event.nodeId ?? "unknown";
@@ -974,10 +1456,82 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
     errorMessage: "nightshift runner did not execute a cycle",
   } : undefined);
   const latestState = state;
+
+  let draftPr: DraftPrInfo | undefined;
+  let qualityGate: QualityGateReport | undefined;
+  let draftPrBranch: string | undefined;
+  if (options.openDraftPr && !dryRun && finalFailure === undefined) {
+    const pushBranch = options.pushBranch ?? defaultPushBranch;
+    const ensureDraftPr = options.ensureDraftPr ?? defaultEnsureDraftPr;
+    const baseBranch = options.baseBranch ?? "main";
+    const shiftBranch = effectiveBranch;
+    const patchedCount = latestState.outcomes.filter((ticket) => ticket.action === "patched").length;
+    const protectedBranch = shiftBranch === "main" || shiftBranch === "master";
+    const sameAsBase = shiftBranch === baseBranch;
+    if (patchedCount === 0) {
+      await log("draft pr skipped reason=no patched tickets in this shift");
+    } else if (protectedBranch || sameAsBase) {
+      await log(
+        `draft pr skipped reason=branch ${shiftBranch} is protected (main/master) or equals base ${baseBranch}; pass a dedicated shift branch (for example --branch nightshift/${runId})`,
+      );
+    } else {
+      let pushed = false;
+      try {
+        await pushBranch(repoRoot, shiftBranch);
+        pushed = true;
+        await log(`pushed branch=${shiftBranch} base=${baseBranch} commits=${patchedCount}`);
+        draftPr = await ensureDraftPr(repoRoot, {
+          branch: shiftBranch,
+          base: baseBranch,
+          title: `Nightshift ${runId}: ${patchedCount} ticket(s)`,
+          body: `Nightshift run ${runId} (${projectKey}). Patched ${patchedCount} ticket(s). This PR is draft until the SonarCloud Quality Gate returns OK.`,
+        });
+        if (draftPr !== undefined) {
+          await log(`draft pr url=${draftPr.url}${draftPr.number !== undefined ? ` number=${draftPr.number}` : ""} created=${draftPr.created} draft=${draftPr.draft}`);
+        } else {
+          await log("draft pr could not be created or confirmed");
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        await log(`draft pr failed error=${message}`);
+        if (!pushed) {
+          qualityGate = summarizeQualityGate(
+            {
+              computed: false,
+              status: "NOT_COMPUTED",
+              passed: false,
+              conditions: [],
+              reason: `branch push failed: ${message}`,
+            },
+            0,
+          );
+          await log(`quality gate verdict=NOT_COMPUTED reason=${qualityGate.reason ?? "push failed"}`);
+        }
+      }
+      if (qualityGate === undefined) {
+        const pollAttempts = options.qualityGatePollAttempts ?? 5;
+        const pollIntervalMs = options.qualityGatePollIntervalMs ?? 10_000;
+        const prNumber = draftPr?.number !== undefined ? String(draftPr.number) : options.pullRequest;
+        qualityGate = await pollQualityGate(sonarClient, {
+          projectKey,
+          branch: shiftBranch,
+          ...(prNumber !== undefined ? { pullRequest: prNumber } : {}),
+          attempts: pollAttempts,
+          intervalMs: pollIntervalMs,
+          sleep,
+          ...(abortSignal !== undefined ? { signal: abortSignal } : {}),
+        });
+        await log(
+          `quality gate verdict=${qualityGate.verdict} status=${qualityGate.status} readyForMerge=${qualityGate.readyForMerge} attempts=${qualityGate.attempts} failing=${qualityGate.failingConditions.join(";") || "none"}${qualityGate.reason ? ` reason=${qualityGate.reason}` : ""}`,
+        );
+      }
+      draftPrBranch = shiftBranch;
+    }
+  }
   const report = summarizeReport(
     runId,
     projectKey,
-    branch,
+    draftPrBranch ?? branch,
     options.pullRequest,
     dryRun,
     policy,
@@ -993,12 +1547,14 @@ export async function runNightshift(options: NightshiftOptions): Promise<Nightsh
       };
     }, emptyTokenTelemetry()),
     finalFailure,
+    draftPr,
+    qualityGate,
   );
   await mkdir(runsDir, { recursive: true });
   await mkdir(dirname(reportJsonPath), { recursive: true });
   await writeFile(reportJsonPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
   await writeFile(reportMarkdownPath, renderMorningReportMarkdown(report), "utf8");
-  await log(`run ${runId} completed status=${finalStatus} patched=${report.summary.patched} quarantined=${report.summary.quarantined} failed=${report.summary.failed} planned=${report.summary.planned} report=${reportMarkdownPath}`);
+  await log(`run ${runId} completed status=${finalStatus} patched=${report.summary.patched} no_change=${report.summary.no_change} quarantined=${report.summary.quarantined} failed=${report.summary.failed} planned=${report.summary.planned} report=${reportMarkdownPath}`);
 
   return {
     runId,

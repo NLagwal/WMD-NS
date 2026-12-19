@@ -23,6 +23,10 @@ interface CliArgs {
   logPath: string | undefined;
   tirionBinary: string | undefined;
   policyPath: string | undefined;
+  testCmd: string | undefined;
+  testTimeoutSec: number | undefined;
+  openDraftPr: boolean;
+  baseBranch: string | undefined;
 }
 
 function parsePositiveNumber(value: string, flag: string): number {
@@ -52,6 +56,10 @@ function parseArgs(argv: string[]): CliArgs {
   let logPath: string | undefined;
   let tirionBinary: string | undefined;
   let policyPath: string | undefined;
+  let testCmd: string | undefined;
+  let testTimeoutSec: number | undefined;
+  let openDraftPr = false;
+  let baseBranch: string | undefined;
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -119,6 +127,18 @@ function parseArgs(argv: string[]): CliArgs {
       case "--policy":
         policyPath = next();
         break;
+      case "--test-cmd":
+        testCmd = next();
+        break;
+      case "--test-timeout":
+        testTimeoutSec = parsePositiveNumber(next(), "--test-timeout");
+        break;
+      case "--open-draft-pr":
+        openDraftPr = true;
+        break;
+      case "--base-branch":
+        baseBranch = next();
+        break;
       default:
         if (arg !== undefined && arg.startsWith("-")) {
           throw new Error(`Unknown option: ${arg}`);
@@ -145,6 +165,10 @@ function parseArgs(argv: string[]): CliArgs {
     logPath,
     tirionBinary,
     policyPath,
+    testCmd,
+    testTimeoutSec,
+    openDraftPr,
+    baseBranch,
   };
 }
 
@@ -188,6 +212,10 @@ async function main(): Promise<void> {
     ...(args.ticketsPerCycle !== undefined ? { ticketsPerCycle: args.ticketsPerCycle } : {}),
     ...(args.cooldownSec !== undefined ? { cooldownSec: args.cooldownSec } : {}),
     ...(args.tirionBinary !== undefined ? { tirionBinary: args.tirionBinary } : {}),
+    ...(args.testCmd !== undefined ? { testCmd: args.testCmd } : {}),
+    ...(args.testTimeoutSec !== undefined ? { testTimeoutMs: args.testTimeoutSec * 1000 } : {}),
+    ...(args.openDraftPr ? { openDraftPr: true } : {}),
+    ...(args.baseBranch !== undefined ? { baseBranch: args.baseBranch } : {}),
     policy,
   });
 
@@ -195,7 +223,7 @@ async function main(): Promise<void> {
 
   if (result.failure) {
     const line = `[${new Date().toISOString()}] run ${result.runId} failed node=${result.failure.failedNodeId} error=${result.failure.errorMessage}`;
-    process.stderr.write(`${scrubSecrets(line, [process.env.SONAR_TOKEN ?? ""])}\n`);
+    process.stderr.write(`${scrubSecrets(line, [process.env.SONAR_TOKEN ?? "", process.env.GITHUB_TOKEN ?? "", process.env.GH_TOKEN ?? ""])}\n`);
   }
 
   process.exitCode = exitCodeForResult(result);
@@ -203,7 +231,7 @@ async function main(): Promise<void> {
 
 async function reportCrash(error: unknown): Promise<void> {
   const message = error instanceof Error ? error.stack ?? error.message : String(error);
-  const safe = scrubSecrets(message, [process.env.SONAR_TOKEN ?? ""]);
+  const safe = scrubSecrets(message, [process.env.SONAR_TOKEN ?? "", process.env.GITHUB_TOKEN ?? "", process.env.GH_TOKEN ?? ""]);
   const args = (() => {
     try {
       return parseArgs(process.argv.slice(2));
@@ -217,7 +245,7 @@ async function reportCrash(error: unknown): Promise<void> {
       ? resolve(args.runsDir, "night-shift.log")
       : resolve(args?.repoRoot ?? process.cwd(), "runs", "night-shift.log"));
   try {
-    await new NightshiftLogger(logPath, { secrets: [process.env.SONAR_TOKEN ?? ""] }).log(
+    await new NightshiftLogger(logPath, { secrets: [process.env.SONAR_TOKEN ?? "", process.env.GITHUB_TOKEN ?? "", process.env.GH_TOKEN ?? ""] }).log(
       `crash error=${message}`,
     );
   } catch {

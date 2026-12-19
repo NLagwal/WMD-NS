@@ -27,3 +27,26 @@ export async function readGitWorkingTreeDiffStat(
     return undefined;
   }
 }
+
+/**
+ * Snapshot the target repository's git working-tree state (tracked diff against HEAD plus untracked
+ * file list). Returns undefined when the directory is not a readable git work tree so callers can
+ * fall back to legacy behavior instead of misclassifying zero-diff runs.
+ */
+export async function readGitStateSnapshot(repoRoot: string): Promise<string | undefined> {
+  try {
+    const [diff, status] = await Promise.all([
+      execFileAsync("git", ["diff", "HEAD", "--no-color", "--no-ext-diff"], {
+        cwd: repoRoot,
+        maxBuffer: 16 * 1024 * 1024,
+      }),
+      execFileAsync("git", ["status", "--porcelain=v1", "-uall", "--", "."], {
+        cwd: repoRoot,
+        maxBuffer: 4 * 1024 * 1024,
+      }),
+    ]);
+    return `${status.stdout}\u0000${diff.stdout}`;
+  } catch {
+    return undefined;
+  }
+}

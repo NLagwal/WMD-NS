@@ -1,7 +1,7 @@
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 
-export type TicketState = "pending" | "in_progress" | "patched" | "pr-opened" | "quarantined" | "failed";
+export type TicketState = "pending" | "in_progress" | "patched" | "no_change" | "pr-opened" | "quarantined" | "failed";
 
 export interface CheckpointShiftState {
   deadlineEpochMs?: number;

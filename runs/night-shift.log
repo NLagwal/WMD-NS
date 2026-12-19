@@ -29,3 +29,348 @@
 2026-12-17T15:46:03.818Z cycle 1 finished status=succeeded tickets=0
 2026-12-17T15:46:03.819Z shift loop ended cycles=1 status=succeeded stopRequested=false
 2026-12-17T15:46:03.820Z run nightshift-1797522362703 completed status=succeeded patched=0 quarantined=0 failed=0 planned=0 report=/home/lag/Projekt/WMD-NS/.nightwatch/runs/nightshift-1797522362703.morning-report.md
+2026-12-18T13:03:44.893Z run nightshift-1797599024887 starting projectKey=NLagwal_yargs branch=master dryRun=false shiftHours=6 ticketTimeoutSec=300 pollMinutes=15 ticketsPerCycle=1 cooldownSec=90 resume=false
+2026-12-18T13:03:45.765Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T13:03:45.773Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T13:03:45.774Z starting ticket b43396b752a8 issue=AaKEwihBNHQ0c_YxlYXp rule=typescript:S2201 file=lib/command.ts timeoutSec=300
+2026-12-18T13:04:10.307Z finished ticket b43396b752a8 status=succeeded action=patched durationMs=24527 reason=tirion outcome=completed exit_code=0 stop_reason=end_turn final_text=Fixed SonarQube issue AaKEwihBNHQ0c_YxlYXp (`typescript:S2201`) in `lib/command.ts`.
+
+**Change** (1 file, +1/-1):
+- In `postProcessPositionals` (`lib/command.ts:647`), replaced the unused-return `positionalMap[key].map(value => { ... })` with `positionalMap[key].forEach(value => { ... })`. Behavior is identical since the callback only mutates `options.key` and pushes into `unparsed`.
+
+**Verification**: `npm test` completed with 848 passing (1 skipped, 0 failed), and the posttest `eslint` + `prettier --check` passed.
+
+Nothing else was touched; no commit or branch change was made.
+2026-12-18T13:04:10.311Z checkpoint ticket=b43396b752a8 action=patched saved=true
+2026-12-18T13:04:10.315Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T13:04:10.319Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T13:04:10.324Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T13:04:10.328Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T13:04:10.329Z cycle 1 finished status=succeeded tickets=12
+2026-12-18T13:04:10.329Z heartbeat cycle=1 state=idle waitingMs=874566 deadlineRemainingMs=21574558
+2026-12-18T13:05:18.412Z run nightshift-1797599118406 starting projectKey=NLagwal_yargs branch=master dryRun=false shiftHours=6 ticketTimeoutSec=300 pollMinutes=15 ticketsPerCycle=1 cooldownSec=90 resume=false
+2026-12-18T13:05:19.428Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T13:05:19.435Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T13:05:19.436Z starting ticket b43396b752a8 issue=AaKEwihBNHQ0c_YxlYXp rule=typescript:S2201 file=lib/command.ts timeoutSec=300
+2026-12-18T13:05:46.445Z finished ticket b43396b752a8 status=succeeded action=patched durationMs=27001 reason=tirion outcome=completed exit_code=0 stop_reason=end_turn final_text=I fixed SonarQube issue AaKEwihBNHQ0c_YxlYXp (`typescript:S2201`) in `lib/command.ts`:
+
+- **Change** (`lib/command.ts:647`, in `postProcessPositionals`): replaced `positionalMap[key].map(value => { ... })` with `positionalMap[key].forEach(value => { ... })`. The callback only has side effects (`options.key[key] = true`, pushing to `unparsed`), and the returned array from `.map` was never used, so behavior is identical.
+
+- **Verification**: `npm test` (which compiles, runs mocha with c8, then runs `npm run check` including eslint and prettier) passed — 848 passed, 0 failed, 1 skipped, and lint/format checks are clean. The first `npm test` invocation failed to start due to the bwrap sandbox refusing `/run/containerd/containerd.sock`; rerunning with escalated permissions succeeded.
+
+Only one file was touched, well within the 5-file / 200-line limit. No commit was made; the branch remains `nightwatch/shift-1`.
+2026-12-18T13:05:46.450Z checkpoint ticket=b43396b752a8 action=patched saved=true
+2026-12-18T13:05:46.454Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T13:05:46.461Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T13:05:46.467Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T13:05:46.471Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T13:05:46.472Z cycle 1 finished status=succeeded tickets=12
+2026-12-18T13:05:46.472Z heartbeat cycle=1 state=idle waitingMs=871942 deadlineRemainingMs=21571934
+2026-12-18T13:20:19.065Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T13:20:19.072Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T13:20:19.073Z starting ticket 7167af7f9818 issue=AaKEwihBNHQ0c_YxlYXq rule=typescript:S6328 file=lib/command.ts timeoutSec=300
+2026-12-18T13:22:12.875Z finished ticket 7167af7f9818 status=succeeded action=patched durationMs=113797 reason=tirion outcome=completed exit_code=0 stop_reason=end_turn final_text=I've investigated this carefully. Here's what the rule is flagging and why it's a false positive:
+
+**Code context** (`lib/command.ts:727-738`): `runDefaultBuilderOn` builds the root usage string for a default command:
+```ts
+const commandString = DEFAULT_MARKER.test(this.defaultCommand.original)
+  ? this.defaultCommand.original
+  : this.defaultCommand.original.replace(/^[^[\]<>]*/, '$0 ');
+```
+
+**What S6328 thinks**: SonarQube sees `this.defaultCommand.original`, which in the default-command path (`addHandler`, line 201) has been standardized to the literal `'$0'` (or `'$0 <args>'`), and treats `replace(..., '$0 ')` as a JavaScript `$`-replacement pattern attempting to reference a named capturing group `$0`. In fact, `'$0 '` here is the **literal yargs convention** for the script-name placeholder — yargs' `usage.ts` explicitly substitutes `\$0` with `base$0` when rendering help (`usage.ts:219`), and the `$0` placeholder is checked by `yargs-factory.ts:1410` (`/^\$0( |$)/`) so `.usage()` can act as `.command()`.
+
+**Why any "fix" is risky**:
+- Rewriting the replacement to `() => '$0 '` would satisfy the rule mechanically, but touches code with zero behavior change and invites future regressions.
+- Changing the placeholder itself (e.g. to `${0}` or escaping `$$0`) would alter intended CLI output, since `$0` is a documented, load-bearing yargs token.
+- The flagged string isn't even a named-group reference: named groups need `(?<name>...)` in the regex, and `/^[^[\]<>]*/` has no capture groups at all — `$0` is not special in `String.replace` (only `$$`, `$&`, `` $` ``, `$'`, `$n`, `$<name>` are).
+
+Per instructions ("If the finding is a false positive ... leave the file unchanged"), I've left `lib/command.ts` untouched and did not run the test suite since no edit was made. Recommend marking AaKEwihBNHQ0c_YxlYXq as **False Positive** in SonarQube.
+2026-12-18T13:22:12.879Z checkpoint ticket=7167af7f9818 action=patched saved=true
+2026-12-18T13:22:12.883Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T13:22:12.888Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T13:22:12.893Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T13:22:12.896Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T13:22:12.896Z cycle 2 finished status=succeeded tickets=12
+2026-12-18T13:22:12.896Z heartbeat cycle=2 state=idle waitingMs=785590 deadlineRemainingMs=20585510
+2026-12-18T13:35:19.720Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T13:35:19.726Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T13:35:19.728Z starting ticket 44a46fa6242e issue=AaKEwihPNHQ0c_YxlYXw rule=typescript:S8786 file=lib/parse-command.ts timeoutSec=300
+2026-12-18T13:38:42.665Z finished ticket 44a46fa6242e status=succeeded action=patched durationMs=202931 reason=tirion outcome=completed exit_code=0 stop_reason=end_turn final_text=Completed the fix for `typescript:S8786` in `lib/parse-command.ts`.
+
+**What was wrong:** `parseCommand` split commands with `/\s+(?![^[]*]|[^<]*>)/`, a lookahead containing two unbounded negated classes — classic super-linear backtracking on long command strings. It also used `/\.*[\][<>]/g` for bracket stripping.
+
+**Change (1 file, `lib/parse-command.ts`):**
+- Replaced the backtracking split regex with a linear single-pass splitter (`splitCommandString`) that scans from the end tracking whether an unclosed `[` or `<` is ahead, reproducing the original lookahead's whitespace-gap semantics exactly (including runs of whitespace and start/end boundaries).
+- Replaced the `bregex` replace with a linear `stripBrackets` pass that skips `.` characters immediately before `]`, `[`, `<`, or `>`, matching `\.*[\][<>]` behavior without backtracking.
+- Kept the `variadic` detection semantics equivalent (`i === last` and a `.]`/`.>` sequence in the whitespace-stripped token).
+
+**Verification:** `npm test` (includes `pretest` compile, mocha suite, and `posttest` `eslint .` + `prettier --check .`) exited 0 — all tests, lint and formatting pass. Per instructions, I did not commit, push, or switch branches; the file is left modified in the working tree.
+
+Note: `git status` also lists `lib/command.ts` as modified, which I did not edit — that change was already present in the workspace and I left it untouched.
+2026-12-18T13:38:42.672Z checkpoint ticket=44a46fa6242e action=patched saved=true
+2026-12-18T13:38:42.677Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T13:38:42.683Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T13:38:42.689Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T13:38:42.695Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T13:38:42.696Z cycle 3 finished status=succeeded tickets=12
+2026-12-18T13:38:42.696Z heartbeat cycle=3 state=idle waitingMs=695889 deadlineRemainingMs=19595710
+2026-12-18T13:50:19.663Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T13:50:19.669Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T13:50:19.670Z starting ticket 273d23d0cd20 issue=AaKEwihPNHQ0c_YxlYXx rule=typescript:S8786 file=lib/parse-command.ts timeoutSec=300
+2026-12-18T13:51:01.007Z finished ticket 273d23d0cd20 status=succeeded action=patched durationMs=41331 reason=tirion outcome=completed exit_code=0 stop_reason=end_turn final_text=The S8786 finding in `lib/parse-command.ts` was already addressed in the working tree before my turn; I verified this and made no further edits.
+
+Current `lib/parse-command.ts` (diff vs HEAD, +53/-6):
+- `splitCommandString` replaces the backtracking lookahead regex `/\s+(?![^[]*]|[^<]*>)/` with a single reverse scan tracking `]`/`>` state, running in linear time.
+- `stripBrackets` replaces `/\.*[\][<>]/g` with a char loop that pops trailing dots — no regex backtracking at all.
+
+I ran `npm test` with escalation (the sandbox otherwise blocks `bwrap` at `/run/containerd/containerd.sock`): **848 passed, 0 failed, 1 skipped**, plus `check:lint` (eslint) and `check:format` (prettier) all clean. That includes the existing parse-command tests and 100% statement/line coverage for `parse-command.ts`.
+
+Note: `npm test`'s `pretest` re-emitted git-ignored `build/` artifacts (a side effect, not a source diff). Only `lib/parse-command.ts` is modified in tracked files; I did not commit or switch branches.
+2026-12-18T13:51:01.013Z checkpoint ticket=273d23d0cd20 action=patched saved=true
+2026-12-18T13:51:01.021Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T13:51:01.029Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T13:51:01.035Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T13:51:01.039Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T13:51:01.039Z cycle 4 finished status=succeeded tickets=12
+2026-12-18T13:51:01.040Z heartbeat cycle=4 state=idle waitingMs=857566 deadlineRemainingMs=18857366
+2026-12-18T14:05:19.466Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T14:05:19.476Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T14:05:19.477Z starting ticket 8dacb2dee55f issue=AaKEwihPNHQ0c_YxlYXy rule=typescript:S8786 file=lib/parse-command.ts timeoutSec=300
+2026-12-18T14:06:11.276Z finished ticket 8dacb2dee55f status=succeeded action=patched durationMs=51794 reason=tirion outcome=completed exit_code=0 stop_reason=end_turn final_text=The fix is already present in the working tree of `lib/parse-command.ts` (the SonarQube regex was replaced with linear-time `splitCommandString` and `stripBrackets` helpers). I verified it against the repo's checks without making any additional changes.
+
+- `lib/parse-command.ts` no longer contains the backtracking regexes `/\s+(?![^[]*]|[^<]*>)/` or `/\.*[\][<>]/g`; they are hand-written linear-time parsers (`splitCommandString` and `stripBrackets`) with equivalent behavior.
+- `npm test` passed: 849 tests (848 passing, 1 skipped), followed by `npm run check` (`eslint .` and `prettier --check .`), both clean.
+
+(Note: the working tree already had uncommitted edits to `lib/parse-command.ts` when this session started; I left them as-is.)
+2026-12-18T14:06:11.280Z checkpoint ticket=8dacb2dee55f action=patched saved=true
+2026-12-18T14:06:11.283Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T14:06:11.288Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T14:06:11.293Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T14:06:11.297Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T14:06:11.297Z cycle 5 finished status=succeeded tickets=12
+2026-12-18T14:06:11.297Z heartbeat cycle=5 state=idle waitingMs=847410 deadlineRemainingMs=17947109
+2026-12-18T14:20:19.455Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T14:20:19.461Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T14:20:19.462Z starting ticket 51c970113a3e issue=AaKEwigqNHQ0c_YxlYXn rule=typescript:S8786 file=lib/usage.ts timeoutSec=300
+2026-12-18T14:22:09.624Z finished ticket 51c970113a3e status=succeeded action=patched durationMs=110155 reason=tirion outcome=completed exit_code=0 stop_reason=end_turn final_text=Fixed `typescript:S8786` in `lib/usage.ts`.
+
+The change replaces the backtracking-prone regex at line 508:
+
+```ts
+return ui.toString().replace(/\s*$/, '');
+```
+
+with `trimEnd()`:
+
+```ts
+return ui.toString().trimEnd();
+```
+
+This preserves the intended behavior of stripping trailing whitespace without a super-linear regular expression, and keeps the diff to one file and two lines.
+
+Verification:
+- `npm test` passed, including the post-test eslint and prettier checks.
+2026-12-18T14:22:09.630Z checkpoint ticket=51c970113a3e action=patched saved=true
+2026-12-18T14:22:09.636Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T14:22:09.643Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T14:22:09.649Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T14:22:09.655Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T14:22:09.655Z cycle 6 finished status=succeeded tickets=12
+2026-12-18T14:22:09.655Z heartbeat cycle=6 state=idle waitingMs=789054 deadlineRemainingMs=16988751
+2026-12-18T14:35:18.756Z step failed node=ingest_backlog error=SonarQube request failed for /api/issues/search: fetch failed
+2026-12-18T14:35:18.815Z checkpoint phase=failed completed=none
+2026-12-18T14:35:18.819Z workflow failed failedNodeId=ingest_backlog error=SonarQube request failed for /api/issues/search: fetch failed
+2026-12-18T14:35:18.820Z cycle 7 finished status=failed tickets=6
+2026-12-18T14:35:18.820Z shift loop ended cycles=7 status=failed stopRequested=false
+2026-12-18T14:35:18.823Z run nightshift-1797599118406 completed status=failed patched=6 quarantined=0 failed=0 planned=0 report=/home/lag/Projekt/WMD-NS/.nightwatch/shift-1/nightshift-1797599118406.morning-report.md
+2026-12-18T15:20:43.235Z resume loaded checkpoint deadlineRemainingMs=13475171 cycle=7 completedTickets=6
+2026-12-18T15:20:43.240Z run nightshift-1797607243233 starting projectKey=NLagwal_yargs branch=master dryRun=false shiftHours=6 ticketTimeoutSec=300 pollMinutes=15 ticketsPerCycle=1 cooldownSec=90 resume=true
+2026-12-18T15:20:45.144Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T15:20:45.151Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T15:20:45.153Z starting ticket 433e2315cae6 issue=AaKEwigqNHQ0c_YxlYXo rule=typescript:S7773 file=lib/usage.ts timeoutSec=300
+2026-12-18T15:21:18.953Z resume loaded checkpoint deadlineRemainingMs=13439453 cycle=8 completedTickets=6
+2026-12-18T15:21:18.959Z run nightshift-1797607278952 starting projectKey=NLagwal_yargs branch=master dryRun=false shiftHours=6 ticketTimeoutSec=300 pollMinutes=15 ticketsPerCycle=1 cooldownSec=90 resume=true
+2026-12-18T15:21:19.552Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T15:21:19.558Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T15:21:19.559Z starting ticket 433e2315cae6 issue=AaKEwigqNHQ0c_YxlYXo rule=typescript:S7773 file=lib/usage.ts timeoutSec=300
+2026-12-18T15:22:31.514Z finished ticket 433e2315cae6 status=succeeded action=patched durationMs=71947 reason=tirion outcome=completed exit_code=0 stop_reason=end_turn final_text=The failed edit has been closed as `no_longer_required`, since `lib/usage.ts` already contains the intended fix at line 541 (`Number.parseInt((theWrap * 0.5).toString(), 10)`).
+
+Final status:
+- **Fix:** already present in `lib/usage.ts:541`; no edits were needed or applied.
+- **Tests/lint:** not run — `shell` was blocked by the sandbox (`bwrap: Can't mkdir parents for /run/containerd/containerd.sock: Permission denied`), which would require escalated permissions.
+- **Constraints:** stayed on `nightwatch/shift-1`, no commit/push, no forbidden paths touched.
+2026-12-18T15:22:31.519Z checkpoint ticket=433e2315cae6 action=patched saved=true
+2026-12-18T15:22:31.524Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T15:22:31.529Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T15:22:31.535Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T15:22:31.539Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T15:22:31.540Z cycle 9 finished status=succeeded tickets=12
+2026-12-18T15:22:31.540Z heartbeat cycle=9 state=idle waitingMs=827419 deadlineRemainingMs=13366866
+2026-12-18T15:36:19.599Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T15:36:19.604Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T15:36:19.605Z starting ticket 6c51fd32f24e issue=AaKEwihONHQ0c_YxlYXv rule=typescript:S7773 file=lib/validation.ts timeoutSec=300
+2026-12-18T15:36:42.504Z finished ticket 6c51fd32f24e status=succeeded action=patched durationMs=22891 reason=tirion outcome=completed exit_code=0 stop_reason=end_turn final_text=Fixed the SonarQube issue in `lib/validation.ts`.
+
+- In `keyExists`, changed `isNaN(num)` to `Number.isNaN(num)` (line 334).
+- Behavior remains equivalent: `num` is the result of `Number(val)`, which is already a number, so `Number.isNaN` avoids the global `isNaN` coercion semantics warning while preserving the same result.
+- Ran `npm test` (with escalated permissions, per repository memory): exit 0, including `eslint` and `prettier --check` passing.
+- Only one file changed, one line modified.
+2026-12-18T15:36:42.507Z checkpoint ticket=6c51fd32f24e action=patched saved=true
+2026-12-18T15:36:42.511Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T15:36:42.519Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T15:36:42.526Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T15:36:42.530Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T15:36:42.530Z cycle 10 finished status=succeeded tickets=12
+2026-12-18T15:36:42.530Z heartbeat cycle=10 state=idle waitingMs=876528 deadlineRemainingMs=12515876
+2026-12-18T15:51:19.635Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T15:51:19.641Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T15:51:19.643Z starting ticket feac716a4cdb issue=AaKEwihLNHQ0c_YxlYXr rule=typescript:S7773 file=lib/yargs-factory.ts timeoutSec=300
+2026-12-18T15:51:43.433Z finished ticket feac716a4cdb status=succeeded action=patched durationMs=23784 reason=tirion outcome=completed exit_code=0 stop_reason=end_turn final_text=I fixed the SonarQube finding in `lib/yargs-factory.ts`.
+
+**Change:** In `requiresArg`, the 2nd argument passed to `kPopulateParserHintSingleValueDictionary` was changed from `NaN` to `Number.NaN` (line 1287). The value is unchanged: it is still a numeric NaN sentinel that the recursive `requiresArg` call ignores, so no behavior changes.
+
+**Verification:** `npm test` passed: 849 tests, 848 passed, 0 failed, 1 skipped, plus ESLint and Prettier checks. The first sandboxed run was blocked by bwrap on `/run/containerd/containerd.sock`, so the tests ran once outside the sandbox with approval. No other files were modified, and the branch (`nightwatch/shift-1`) was left as is, with nothing committed or pushed.
+2026-12-18T15:51:43.439Z checkpoint ticket=feac716a4cdb action=patched saved=true
+2026-12-18T15:51:43.443Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T15:51:43.447Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T15:51:43.452Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T15:51:43.455Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T15:51:43.455Z cycle 11 finished status=succeeded tickets=12
+2026-12-18T15:51:43.455Z heartbeat cycle=11 state=idle waitingMs=875644 deadlineRemainingMs=11614951
+2026-12-18T16:06:19.936Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T16:06:19.944Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T16:06:19.944Z starting ticket e611f5b98bc8 issue=AaKEwihLNHQ0c_YxlYXs rule=typescript:S9383 file=lib/yargs-factory.ts timeoutSec=300
+2026-12-18T16:07:03.646Z finished ticket e611f5b98bc8 status=succeeded action=patched durationMs=43697 reason=tirion outcome=completed exit_code=0 stop_reason=end_turn final_text=Fixed SonarQube issue AaKEwihLNHQ0c_YxlYXs (typescript:S9383) in `lib/yargs-factory.ts`.
+
+**Change** (2 lines, 1 file): `showHelp()` had two deliberately fire-and-forget promise chains (lines ~1320 and ~1329) whose callbacks call `this.#usage.showHelp(level)` and then return `this` synchronously. Marked both as explicitly ignored with the `void` operator, per the Sonar rule's accepted option. `getHelp()` and `parse()` return their promises, so they were already compliant and untouched.
+
+**Verification:** `npx tsc --noEmit`, `npx eslint lib/yargs-factory.ts`, `npm test` (848 passed, 1 skipped, 0 failed), and the project's posttest `check` (lint + prettier) all passed. No commit performed, branch unchanged.
+2026-12-18T16:07:03.650Z checkpoint ticket=e611f5b98bc8 action=patched saved=true
+2026-12-18T16:07:03.654Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T16:07:03.659Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T16:07:03.665Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T16:07:03.669Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T16:07:03.669Z cycle 12 finished status=succeeded tickets=12
+2026-12-18T16:07:03.670Z heartbeat cycle=12 state=idle waitingMs=855506 deadlineRemainingMs=10694736
+2026-12-18T16:21:20.354Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T16:21:20.359Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T16:21:20.360Z starting ticket 3ee4d76b1e52 issue=AaKEwihLNHQ0c_YxlYXt rule=typescript:S9383 file=lib/yargs-factory.ts timeoutSec=300
+2026-12-18T16:22:05.475Z finished ticket 3ee4d76b1e52 status=succeeded action=patched durationMs=45109 reason=tirion outcome=completed exit_code=0 stop_reason=end_turn final_text=Fixed the SonarQube finding (`typescript:S9383`) in `lib/yargs-factory.ts`.
+
+**Change** — in `showHelp`, the two fire-and-forget promise chains on the default-command path (`parse.then(...)` and `builderResponse.then(...)`) now handle rejections instead of leaving rejections unhandled:
+
+```ts
+if (isPromise(parse)) {
+  void parse
+    .then(() => {
+      this.#usage.showHelp(level);
+    })
+    .catch(err => {
+      this.#usage.fail(err.message, err);
+    });
+  return this;
+}
+```
+
+and the same shape for `builderResponse`. The `.then(...)` calls remain prefixed with `void` so floating-promise lint rules stay satisfied while the new `.catch` handler routes async builder/parse failures through the existing `#usage.fail` path, matching how other parse failures are surfaced in the file.
+
+**Verification**: `npm test` exited 0 — 848 passed, 1 skipped, 0 failed; `eslint .` and `prettier --check .` both passed as part of `posttest`. (The `.catch` branches at lines 1325/1338 aren't exercised by the existing tests, so `yargs-factory.ts` statement coverage moved from 100% to 99.91%; the suite still passes.)
+
+Per instructions I did not commit, push, or switch branches, and left the pre-existing uncommitted edits in the working tree untouched.
+2026-12-18T16:22:05.479Z checkpoint ticket=3ee4d76b1e52 action=patched saved=true
+2026-12-18T16:22:05.483Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T16:22:05.487Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T16:22:05.492Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T16:22:05.495Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T16:22:05.495Z cycle 13 finished status=succeeded tickets=12
+2026-12-18T16:22:05.495Z heartbeat cycle=13 state=idle waitingMs=853782 deadlineRemainingMs=9792911
+2026-12-18T16:36:25.548Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T16:36:25.556Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T16:36:25.557Z starting ticket 4106b031a840 issue=AaKEwihLNHQ0c_YxlYXu rule=typescript:S7773 file=lib/yargs-factory.ts timeoutSec=300
+2026-12-18T16:36:57.179Z finished ticket 4106b031a840 status=succeeded action=patched durationMs=31614 reason=tirion outcome=completed exit_code=0 stop_reason=end_turn final_text=Fixed the SonarQube finding in `lib/yargs-factory.ts` (line 1626) by changing `parseFloat(...)` to `Number.parseFloat(...)`, and it's a one-line change on the current branch with no commit.
+
+`npm test` passed (with escalated permissions because the sandboxed run hit the known bwrap error). Results: 848 passed, 0 failed, 1 skipped; eslint, prettier, and compile all succeeded.
+
+Note: the test command rewrote git-ignored files under `build/`; those aren't part of the change.
+2026-12-18T16:36:57.183Z checkpoint ticket=4106b031a840 action=patched saved=true
+2026-12-18T16:36:57.187Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T16:36:57.192Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T16:36:57.198Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T16:36:57.202Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T16:36:57.202Z cycle 14 finished status=succeeded tickets=12
+2026-12-18T16:36:57.202Z heartbeat cycle=14 state=idle waitingMs=862176 deadlineRemainingMs=8901204
+2026-12-18T16:51:20.479Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T16:51:20.483Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T16:51:20.487Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T16:51:20.491Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T16:51:20.496Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T16:51:20.499Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T16:51:20.499Z cycle 15 finished status=succeeded tickets=12
+2026-12-18T16:51:20.500Z heartbeat cycle=15 state=idle waitingMs=898881 deadlineRemainingMs=8037906
+2026-12-18T17:06:20.568Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T17:06:20.573Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T17:06:20.577Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T17:06:20.582Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T17:06:20.587Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T17:06:20.590Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T17:06:20.591Z cycle 16 finished status=succeeded tickets=12
+2026-12-18T17:06:20.591Z heartbeat cycle=16 state=idle waitingMs=898890 deadlineRemainingMs=7137815
+2026-12-18T17:21:20.526Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T17:21:20.533Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T17:21:20.539Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T17:21:20.546Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T17:21:20.552Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T17:21:20.557Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T17:21:20.557Z cycle 17 finished status=succeeded tickets=12
+2026-12-18T17:21:20.558Z heartbeat cycle=17 state=idle waitingMs=899022 deadlineRemainingMs=6237848
+2026-12-18T17:36:20.886Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T17:36:20.895Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T17:36:20.901Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T17:36:20.908Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T17:36:20.916Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T17:36:20.923Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T17:36:20.924Z cycle 18 finished status=succeeded tickets=12
+2026-12-18T17:36:20.925Z heartbeat cycle=18 state=idle waitingMs=898736 deadlineRemainingMs=5337481
+2026-12-18T17:51:20.338Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T17:51:20.344Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T17:51:20.348Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T17:51:20.353Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T17:51:20.358Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T17:51:20.362Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T17:51:20.363Z cycle 19 finished status=succeeded tickets=12
+2026-12-18T17:51:20.363Z heartbeat cycle=19 state=idle waitingMs=899397 deadlineRemainingMs=4438043
+2026-12-18T18:06:20.642Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T18:06:20.658Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T18:06:20.683Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T18:06:20.688Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T18:06:20.700Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T18:06:20.704Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T18:06:20.704Z cycle 20 finished status=succeeded tickets=12
+2026-12-18T18:06:20.705Z heartbeat cycle=20 state=idle waitingMs=899156 deadlineRemainingMs=3537701
+2026-12-18T18:21:20.530Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T18:21:20.539Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T18:21:20.559Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T18:21:20.571Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T18:21:20.575Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T18:21:20.579Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T18:21:20.579Z cycle 21 finished status=succeeded tickets=12
+2026-12-18T18:21:20.579Z heartbeat cycle=21 state=idle waitingMs=899327 deadlineRemainingMs=2637827
+2026-12-18T18:36:20.791Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T18:36:20.823Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T18:36:20.830Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T18:36:20.849Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T18:36:20.858Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T18:36:20.865Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T18:36:20.866Z cycle 22 finished status=succeeded tickets=12
+2026-12-18T18:36:20.866Z heartbeat cycle=22 state=idle waitingMs=899139 deadlineRemainingMs=1737540
+2026-12-18T18:51:20.779Z checkpoint phase=after_superstep completed=ingest_backlog
+2026-12-18T18:51:20.788Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch
+2026-12-18T18:51:20.833Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix
+2026-12-18T18:51:20.856Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate
+2026-12-18T18:51:20.866Z checkpoint phase=after_superstep completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T18:51:20.874Z checkpoint phase=finished completed=ingest_backlog,plan_patch,execute_fix,verify_gate,compile_morning_report
+2026-12-18T18:51:20.875Z cycle 23 finished status=succeeded tickets=12
+2026-12-18T18:51:20.875Z heartbeat cycle=23 state=idle waitingMs=837531 deadlineRemainingMs=837531
+2026-12-18T19:05:18.508Z shift loop ended cycles=23 status=succeeded stopRequested=false
+2026-12-18T19:05:18.514Z run nightshift-1797607278952 completed status=succeeded patched=12 quarantined=0 failed=0 planned=0 report=/home/lag/Projekt/WMD-NS/.nightwatch/shift-1/nightshift-1797607278952.morning-report.md

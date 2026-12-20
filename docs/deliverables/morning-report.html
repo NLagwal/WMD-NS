@@ -1,0 +1,647 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NightWatch Morning Report — Shift #1 Audit</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --surface: #111622;
+    --surface-2: #161d2d;
+    --border: rgba(148, 163, 184, 0.16);
+    --text: #f1f5f9;
+    --muted: #94a3b8;
+    --ok: #22c55e;
+    --ok-text: #86efac;
+    --ok-soft: rgba(34, 197, 94, 0.14);
+    --err: #f43f5e;
+    --err-text: #fda4af;
+    --err-soft: rgba(244, 63, 94, 0.14);
+    --warn: #f59e0b;
+    --warn-text: #fcd34d;
+    --warn-soft: rgba(245, 158, 11, 0.14);
+    --accent: #38bdf8;
+    --accent-text: #7dd3fc;
+    --accent-soft: rgba(56, 189, 248, 0.13);
+    --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--text);
+    background:
+      radial-gradient(ellipse 80% 38% at 50% -10%, rgba(56, 189, 248, 0.14), transparent 70%),
+      var(--bg);
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent-text); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 28px 24px 40px; }
+  .mono { font-family: var(--mono); }
+  .num { font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+  .eyebrow {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px 22px;
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.03em;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    white-space: nowrap;
+  }
+  .pill.ok { background: var(--ok-soft); color: var(--ok-text); border-color: rgba(34, 197, 94, 0.3); }
+  .pill.err { background: var(--err-soft); color: var(--err-text); border-color: rgba(244, 63, 94, 0.3); }
+  .pill.warn { background: var(--warn-soft); color: var(--warn-text); border-color: rgba(245, 158, 11, 0.3); }
+  .pill.info { background: var(--accent-soft); color: var(--accent-text); border-color: rgba(56, 189, 248, 0.3); }
+  .chip {
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: rgba(148, 163, 184, 0.12);
+    color: #e2e8f0;
+  }
+  /* Hero */
+  .hero {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 24px;
+    margin-bottom: 20px;
+  }
+  .hero h1 {
+    margin: 6px 0 8px;
+    font-size: 38px;
+    line-height: 1.08;
+    font-weight: 750;
+    letter-spacing: -0.035em;
+  }
+  .hero-sub { margin: 0 0 14px; color: var(--muted); font-size: 15px; }
+  .hero-badges { display: flex; flex-wrap: wrap; gap: 8px; }
+  .hero-stat {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    background: linear-gradient(145deg, var(--surface-2), var(--surface));
+    border: 1px solid rgba(34, 197, 94, 0.28);
+    border-radius: 16px;
+    padding: 16px 22px;
+    flex-shrink: 0;
+  }
+  .donut { position: relative; width: 92px; height: 92px; flex-shrink: 0; }
+  .donut svg { width: 92px; height: 92px; display: block; }
+  .donut-label {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    line-height: 1.1;
+  }
+  .donut-label strong { font-size: 19px; font-weight: 750; letter-spacing: -0.02em; }
+  .donut-label span { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-top: 2px; }
+  .grade-row { display: flex; gap: 8px; margin: 8px 0 6px; }
+  .g-box { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--muted); }
+  .g {
+    display: inline-grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 750;
+  }
+  .g.a { background: var(--ok-soft); color: var(--ok-text); border: 1px solid rgba(34, 197, 94, 0.35); }
+  .g.d { background: var(--err-soft); color: var(--err-text); border: 1px solid rgba(244, 63, 94, 0.35); }
+  /* KPI Grid */
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+  }
+  .kpi {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 15px 16px;
+    border-top: 2px solid var(--border);
+  }
+  .kpi.accent-ok { border-top-color: var(--ok); }
+  .kpi.accent-warn { border-top-color: var(--warn); }
+  .kpi-val {
+    font-size: 28px;
+    font-weight: 750;
+    letter-spacing: -0.03em;
+    line-height: 1.15;
+    margin: 4px 0 3px;
+  }
+  .kpi-sub { font-size: 12px; color: var(--muted); }
+  /* Band */
+  .band {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr;
+    gap: 18px;
+    margin-bottom: 18px;
+  }
+  .stack { display: flex; flex-direction: column; gap: 18px; }
+  /* Timeline */
+  .track { width: 100%; height: 42px; display: block; margin-bottom: 12px; }
+  .tl { list-style: none; margin: 0; padding: 0; position: relative; }
+  .tl::before {
+    content: "";
+    position: absolute;
+    left: 107px;
+    top: 14px;
+    bottom: 14px;
+    width: 1px;
+    background: var(--border);
+  }
+  .tl li {
+    display: grid;
+    grid-template-columns: 98px 20px 1fr;
+    align-items: start;
+    gap: 0 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+  }
+  .tl li.crash {
+    background: rgba(244, 63, 94, 0.08);
+    border-color: rgba(244, 63, 94, 0.28);
+  }
+  .tl-time {
+    text-align: right;
+    font-size: 11px;
+    font-weight: 650;
+    color: var(--muted);
+    padding-top: 2px;
+    white-space: nowrap;
+  }
+  .tl-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    margin: 5px auto 0;
+    position: relative;
+    z-index: 1;
+    box-shadow: 0 0 0 3px var(--surface);
+  }
+  .dot-start { background: var(--accent); }
+  .dot-err { background: var(--err); box-shadow: 0 0 0 3px #1c131c; }
+  .dot-warn { background: var(--warn); }
+  .dot-idle { background: #64748b; }
+  .dot-ok { background: var(--ok); }
+  .tl-title { font-weight: 650; font-size: 13px; }
+  .tl-desc { font-size: 12.5px; color: var(--muted); margin-top: 1px; }
+  /* Token Bar */
+  .tok-big { font-size: 30px; font-weight: 750; letter-spacing: -0.03em; line-height: 1.1; }
+  .tok-bar {
+    display: flex;
+    height: 12px;
+    border-radius: 999px;
+    overflow: hidden;
+    background: var(--surface-2);
+    gap: 2px;
+    margin: 14px 0 12px;
+  }
+  .seg-in { background: var(--accent); width: 97.23%; }
+  .seg-out { background: var(--ok); width: 1.8%; min-width: 8px; }
+  .seg-rsn { background: var(--warn); width: 0.97%; min-width: 6px; }
+  .legend { display: flex; flex-direction: column; gap: 7px; }
+  .legend-row { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; }
+  .legend-left { display: flex; align-items: center; gap: 8px; }
+  .swatch { width: 9px; height: 9px; border-radius: 3px; flex-shrink: 0; }
+  /* Outcome Bars */
+  .out-list { display: flex; flex-direction: column; gap: 9px; }
+  .out-row { display: grid; grid-template-columns: 112px 1fr 24px; align-items: center; gap: 10px; font-size: 12.5px; }
+  .bar-track { height: 9px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; }
+  .out-note { font-size: 11.5px; color: var(--muted); margin: 12px 0 0; }
+  /* Matrix */
+  .table-wrap { overflow-x: auto; }
+  table.matrix { width: 100%; border-collapse: collapse; table-layout: fixed; min-width: 720px; }
+  table.matrix th {
+    text-align: left;
+    font-size: 11px;
+    font-weight: 650;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--muted);
+    padding: 0 10px 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  table.matrix td {
+    padding: 13px 10px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.1);
+    vertical-align: middle;
+    font-size: 13px;
+  }
+  table.matrix tr:last-child td { border-bottom: none; }
+  .row-title { font-weight: 650; }
+  .row-meta { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .ratings { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .uncovered {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  /* Post-mortems */
+  .pm-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 18px; }
+  .pm { display: flex; flex-direction: column; border-top: 3px solid var(--border); }
+  .pm.fp { border-top-color: var(--warn); }
+  .pm.bug { border-top-color: var(--ok); }
+  .pm-title { margin: 8px 0 4px; font-size: 17px; font-weight: 700; letter-spacing: -0.02em; }
+  .pm-body { margin: 10px 0 14px; font-size: 13.5px; color: #cbd5e1; }
+  .snippet, .diff {
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.55;
+    background: #0d111a;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    overflow-x: auto;
+    margin: 0 0 12px;
+  }
+  .diff-line { display: block; padding: 1px 6px; border-radius: 4px; white-space: pre; }
+  .diff-del { background: rgba(244, 63, 94, 0.14); color: #fecdd3; }
+  .diff-add { background: rgba(34, 197, 94, 0.14); color: #bbf7d0; }
+  .pm-foot {
+    margin-top: auto;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  /* Footer */
+  footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .foot-links { display: flex; flex-wrap: wrap; gap: 16px; }
+  @media (max-width: 980px) {
+    .hero { flex-direction: column; align-items: flex-start; }
+    .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .band, .pm-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 560px) {
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tl::before { left: 101px; }
+    .hero h1 { font-size: 30px; }
+  }
+  @media print {
+    :root { --bg: #fff; --surface: #fff; --surface-2: #f8fafc; --border: #cbd5e1; --text: #0f172a; --muted: #475569; }
+    body { background: #fff; color: #0f172a; }
+    .wrap { padding: 12px; }
+    .card, .kpi, .hero-stat { break-inside: avoid; }
+    .snippet, .diff { background: #f8fafc; color: #0f172a; }
+    .diff-del { color: #9f1239; }
+    .diff-add { color: #166534; }
+    a { color: #0369a1; }
+  }
+</style>
+</head>
+<body>
+<main class="wrap">
+  <header class="hero">
+    <div>
+      <div class="eyebrow">WeMakeDevs Night Shift &middot; Shift #1 Audit</div>
+      <h1>NightWatch Morning Report</h1>
+      <p class="hero-sub">Autonomous SonarQube Cloud remediation from <a href="https://github.com/NLagwal/WMD-NS">NLagwal/WMD-NS</a> to <a href="https://github.com/NLagwal/yargs/pull/1">NLagwal/yargs Draft PR #1</a> (<span class="chip">nightwatch/shift-1</span>, 5 files, +73/&minus;18).</p>
+      <div class="hero-badges">
+        <span class="pill info">PUBLIC &middot; main @ a36873b</span>
+        <span class="pill ok">40/40 Tests Pass</span>
+        <span class="pill ok">PR #1 Gate OK</span>
+        <span class="pill ok">WMD-NS Gate OK</span>
+      </div>
+    </div>
+    <div class="hero-stat" aria-label="PR #1 SonarCloud Quality Gate summary">
+      <div class="donut">
+        <svg viewBox="0 0 92 92" role="img" aria-label="97.1% new code coverage on PR #1">
+          <circle cx="46" cy="46" r="38" fill="none" stroke="rgba(148,163,184,0.18)" stroke-width="8"/>
+          <circle cx="46" cy="46" r="38" fill="none" stroke="#22c55e" stroke-width="8" stroke-linecap="round"
+                  stroke-dasharray="231.84 238.76" transform="rotate(-90 46 46)"/>
+        </svg>
+        <div class="donut-label"><strong class="num">97.1%</strong><span>new cov</span></div>
+      </div>
+      <div>
+        <div class="eyebrow">PR #1 With LCOV</div>
+        <div class="grade-row">
+          <span class="g-box"><span class="g a">A</span>Rel</span>
+          <span class="g-box"><span class="g a">A</span>Sec</span>
+          <span class="g-box"><span class="g a">A</span>Mnt</span>
+        </div>
+        <div class="muted" style="font-size:12px;">0.0% dupes &middot; 100% hotspots</div>
+        <div class="muted" style="font-size:11.5px;">Target: yargs (MIT, ~5.2 MB)</div>
+      </div>
+    </div>
+  </header>
+
+  <section class="kpis" aria-label="Shift #1 key metrics">
+    <div class="kpi"><div class="eyebrow">Cycles</div><div class="kpi-val num">23</div><div class="kpi-sub">6h shift window</div></div>
+    <div class="kpi accent-ok"><div class="eyebrow">Real Patches</div><div class="kpi-val num">11</div><div class="kpi-sub">+1 FALSE_POSITIVE</div></div>
+    <div class="kpi"><div class="eyebrow">Quarantined</div><div class="kpi-val num">0</div><div class="kpi-sub">0 no_change &middot; 0 failed</div></div>
+    <div class="kpi accent-ok"><div class="eyebrow">PR #1 Coverage</div><div class="kpi-val num">97.1%</div><div class="kpi-sub">0.0% dupes &middot; LCOV</div></div>
+    <div class="kpi"><div class="eyebrow">WMD-NS Tests</div><div class="kpi-val num">40/40</div><div class="kpi-sub">0 open Sonar issues</div></div>
+    <div class="kpi accent-warn"><div class="eyebrow">Unpriced Tokens</div><div class="kpi-val num">3.01M</div><div class="kpi-sub">3,007,992 &middot; no $ cost</div></div>
+  </section>
+
+  <section class="band">
+    <article class="card">
+      <div class="card-head">
+        <h2>Shift #1 Crash-and-Resume Timeline</h2>
+        <span class="pill warn">46m Outage Survived</span>
+      </div>
+      <svg class="track" viewBox="0 0 600 42" role="img" aria-label="6-hour shift bar showing 46-minute outage from 8:05 to 8:51 PM IST">
+        <title>6-hour shift progress from 18:35 to 00:35 IST</title>
+        <line x1="12" y1="16" x2="156" y2="16" stroke="#38bdf8" stroke-width="6" stroke-linecap="round"/>
+        <line x1="156" y1="16" x2="230" y2="16" stroke="#f43f5e" stroke-width="4" stroke-dasharray="6 5"/>
+        <line x1="230" y1="16" x2="588" y2="16" stroke="#22c55e" stroke-width="6" stroke-linecap="round"/>
+        <circle cx="12" cy="16" r="5" fill="#38bdf8"/>
+        <circle cx="156" cy="16" r="5" fill="#f43f5e"/>
+        <circle cx="230" cy="16" r="5" fill="#f59e0b"/>
+        <circle cx="279" cy="16" r="4" fill="#94a3b8"/>
+        <circle cx="588" cy="16" r="5" fill="#22c55e"/>
+        <text x="12" y="36" fill="#94a3b8" font-size="11" font-family="ui-monospace, monospace">18:35</text>
+        <text x="193" y="36" fill="#fda4af" font-size="11" text-anchor="middle" font-family="ui-monospace, monospace">20:05&ndash;20:51 (46m)</text>
+        <text x="588" y="36" fill="#86efac" font-size="11" text-anchor="end" font-family="ui-monospace, monospace">00:35 IST</text>
+      </svg>
+      <ol class="tl">
+        <li>
+          <span class="tl-time num">Dec 18, 18:35</span>
+          <span class="tl-dot dot-start" aria-hidden="true"></span>
+          <div>
+            <div class="tl-title">Shift launched &middot; <span class="chip">nightshift-1797599118406</span></div>
+            <div class="tl-desc">6h cap, 300s ticket timeout, 15m poll, 1 ticket/cycle, 90s cooldown. <span class="mono">13:05:18Z</span></div>
+          </div>
+        </li>
+        <li class="crash">
+          <span class="tl-time num" style="color:var(--err-text);">Dec 18, 20:05</span>
+          <span class="tl-dot dot-err" aria-hidden="true"></span>
+          <div>
+            <div class="tl-title" style="color:var(--err-text);">Interruption &middot; <span class="chip">ingest_backlog</span> fetch failed</div>
+            <div class="tl-desc">SonarQube <span class="mono">/api/issues/search</span> failed; <strong style="color:var(--text);">6/12 patched</strong> checkpointed atomically. <span class="mono">14:35:18Z</span></div>
+          </div>
+        </li>
+        <li>
+          <span class="tl-time num">Dec 18, 20:51</span>
+          <span class="tl-dot dot-warn" aria-hidden="true"></span>
+          <div>
+            <div class="tl-title">Resumed cleanly &middot; <span class="chip">nightshift-1797607278952</span></div>
+            <div class="tl-desc"><span class="mono">resume=true</span> skipped completed tickets; deadline pinned to Dec 19, 00:35 IST. <span class="mono">15:21:18Z</span></div>
+          </div>
+        </li>
+        <li>
+          <span class="tl-time num">Dec 18, 21:22</span>
+          <span class="tl-dot dot-idle" aria-hidden="true"></span>
+          <div>
+            <div class="tl-title">Interim checkpoint &middot; 8/12 handled</div>
+            <div class="tl-desc">4 pending tickets remaining while cycle 10 idled cleanly inside cooldown.</div>
+          </div>
+        </li>
+        <li>
+          <span class="tl-time num" style="color:var(--ok-text);">Dec 19, 00:35</span>
+          <span class="tl-dot dot-ok" aria-hidden="true"></span>
+          <div>
+            <div class="tl-title" style="color:var(--ok-text);">Completed &middot; status=succeeded (23 cycles)</div>
+            <div class="tl-desc">Raw log <span class="mono">patched=12</span>, audited to 11 real patches + 1 <span class="mono">FALSE_POSITIVE</span>. <span class="mono">19:05:18Z</span></div>
+          </div>
+        </li>
+      </ol>
+    </article>
+
+    <div class="stack">
+      <article class="card">
+        <div class="card-head">
+          <h2>Unpriced Token Telemetry</h2>
+          <span class="pill warn">No Invented $ Cost</span>
+        </div>
+        <div class="tok-big num">3,007,992 <span class="muted" style="font-size:13px;font-weight:500;">total tokens</span></div>
+        <div class="tok-bar" role="img" aria-label="Token breakdown: 97.23% input, 1.80% output, 0.97% reasoning">
+          <div class="seg-in" title="Input: 2,924,658 (97.23%)"></div>
+          <div class="seg-out" title="Output: 54,027 (1.80%)"></div>
+          <div class="seg-rsn" title="Reasoning: 29,307 (0.97%)"></div>
+        </div>
+        <div class="legend">
+          <div class="legend-row">
+            <span class="legend-left"><span class="swatch" style="background:var(--accent)"></span>Input</span>
+            <span class="num"><strong>2,924,658</strong> <span class="muted">(97.23%)</span></span>
+          </div>
+          <div class="legend-row">
+            <span class="legend-left"><span class="swatch" style="background:var(--ok)"></span>Output</span>
+            <span class="num"><strong>54,027</strong> <span class="muted">(1.80%)</span></span>
+          </div>
+          <div class="legend-row">
+            <span class="legend-left"><span class="swatch" style="background:var(--warn)"></span>Reasoning</span>
+            <span class="num"><strong>29,307</strong> <span class="muted">(0.97%)</span></span>
+          </div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <h2>Outcome Distribution</h2>
+          <span class="muted num" style="font-size:12px;">12 tickets</span>
+        </div>
+        <div class="out-list">
+          <div class="out-row"><span>patched</span><div class="bar-track"><div class="bar-fill" style="width:91.67%;background:var(--ok)"></div></div><strong class="num" style="text-align:right">11</strong></div>
+          <div class="out-row"><span>FALSE_POSITIVE</span><div class="bar-track"><div class="bar-fill" style="width:8.33%;background:var(--warn)"></div></div><strong class="num" style="text-align:right">1</strong></div>
+          <div class="out-row"><span class="muted">no_change</span><div class="bar-track"><div class="bar-fill" style="width:0%"></div></div><span class="num muted" style="text-align:right">0</span></div>
+          <div class="out-row"><span class="muted">quarantined</span><div class="bar-track"><div class="bar-fill" style="width:0%"></div></div><span class="num muted" style="text-align:right">0</span></div>
+          <div class="out-row"><span class="muted">failed</span><div class="bar-track"><div class="bar-fill" style="width:0%"></div></div><span class="num muted" style="text-align:right">0</span></div>
+          <div class="out-row"><span class="muted">planned</span><div class="bar-track"><div class="bar-fill" style="width:0%"></div></div><span class="num muted" style="text-align:right">0</span></div>
+        </div>
+        <p class="out-note">Raw Shift #1 predates the <span class="chip">ae7c60f</span> upgrade, which added <span class="mono">no_change</span> classification, <span class="mono">headSha</span> commit detection, and runner auto-revert.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="card" style="margin-bottom:18px;">
+    <div class="card-head">
+      <h2>SonarCloud Delta &amp; PR #1 <span class="mono">conditions[]</span></h2>
+      <span class="muted" style="font-size:12px;">Base <span class="mono">1c05d04</span> &rarr; Head <span class="mono">79e3b36</span> &middot; Self-audit on <span class="mono">NLagwal_WMD-NS</span></span>
+    </div>
+    <div class="table-wrap">
+      <table class="matrix">
+        <colgroup>
+          <col style="width:32%">
+          <col style="width:12%">
+          <col style="width:23%">
+          <col style="width:33%">
+        </colgroup>
+        <thead>
+          <tr>
+            <th scope="col">Scan / Revision</th>
+            <th scope="col">Gate</th>
+            <th scope="col">Ratings &amp; Issues</th>
+            <th scope="col">Key Conditions</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>
+              <div class="row-title">PR #1 diff-only &mdash; no LCOV</div>
+              <div class="row-meta"><span class="mono">NLagwal_yargs</span> &middot; task <span class="mono">AaKOwFtfWjjalCENHQpV</span></div>
+            </td>
+            <td><span class="pill err">FAILED</span></td>
+            <td><span class="num">0 bugs &middot; 0 vuln &middot; 0 smells</span><div class="row-meta">debtTotal: 0</div></td>
+            <td><span style="color:var(--err-text);font-weight:600;">new_coverage 0.0%</span> <span class="muted">(error if &lt; 80%)</span><div class="row-meta">No LCOV report passed</div></td>
+          </tr>
+          <tr>
+            <td>
+              <div class="row-title">PR #1 diff-only &mdash; with LCOV</div>
+              <div class="row-meta"><span class="mono">NLagwal_yargs</span> &middot; task <span class="mono">AaKO1-hrThlwnxbdS7sA</span> &middot; Dec 19, 20:37 IST</div>
+            </td>
+            <td><span class="pill ok">OK</span></td>
+            <td>
+              <div class="ratings">
+                <span class="g-box"><span class="g a">A</span>Rel</span>
+                <span class="g-box"><span class="g a">A</span>Sec</span>
+                <span class="g-box"><span class="g a">A</span>Mnt</span>
+              </div>
+            </td>
+            <td><span style="color:var(--ok-text);font-weight:600;">new_coverage 97.1%</span> <span class="muted">(&lt; 80%)</span><div class="row-meta">dupes 0.0% (&gt; 3%) &middot; hotspots 100.0%</div></td>
+          </tr>
+          <tr>
+            <td>
+              <div class="row-title">WMD-NS self-audit &middot; <span class="mono">ae7c60f</span></div>
+              <div class="row-meta"><span class="mono">NLagwal_WMD-NS</span> &middot; <span class="mono">e8a9ea79</span> &middot; Dec 19, 21:11 IST</div>
+            </td>
+            <td><span class="pill err">RED</span></td>
+            <td>
+              <div class="ratings">
+                <span class="g-box"><span class="g d">D</span>Rel</span>
+                <span class="g-box"><span class="g a">A</span>Sec</span>
+                <span class="g-box"><span class="g a">A</span>Mnt</span>
+              </div>
+            </td>
+            <td><span style="color:var(--err-text);font-weight:600;">new_reliability_rating 4</span> <span class="muted">(&gt; 1)</span><div class="row-meta">Trigger: <span class="mono">S2871</span> &middot; dupes 2.9% (&gt; 3%)</div></td>
+          </tr>
+          <tr>
+            <td>
+              <div class="row-title">WMD-NS self-audit &middot; <span class="mono">76865a2</span></div>
+              <div class="row-meta"><span class="mono">NLagwal_WMD-NS</span> &middot; verified revision match on <span class="mono">main</span></div>
+            </td>
+            <td><span class="pill ok">OK</span></td>
+            <td>
+              <div class="ratings">
+                <span class="g-box"><span class="g a">A</span>Rel</span>
+                <span class="g-box"><span class="g a">A</span>Sec</span>
+                <span class="g-box"><span class="g a">A</span>Mnt</span>
+              </div>
+            </td>
+            <td><span style="color:var(--ok-text);font-weight:600;">0 open issues &middot; 0 hotspots</span><div class="row-meta">dupes 2.9% (&gt; 3%) &middot; hotspots 100.0%</div></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="uncovered">
+      <span>Remaining uncovered PR #1 lines:</span>
+      <span class="chip">lib/parse-command.ts:50</span>
+      <span class="chip">lib/yargs-factory.ts:1325 (.catch)</span>
+      <span class="chip">lib/yargs-factory.ts:1338 (.catch)</span>
+    </div>
+  </section>
+
+  <section class="pm-grid" aria-label="Post-mortem incident cards">
+    <article class="card pm fp">
+      <div class="card-head" style="margin-bottom:4px;">
+        <span class="pill warn">FALSE_POSITIVE</span>
+        <span class="mono muted" style="font-size:11.5px;">AaKEwihBNHQ0c_YxlYXq</span>
+      </div>
+      <h3 class="pm-title">typescript:S6328</h3>
+      <div class="muted" style="font-size:12.5px;"><span class="mono">NLagwal_yargs</span> &middot; <span class="mono">lib/command.ts:L733</span></div>
+      <p class="pm-body">Sonar flagged <span class="chip">replace(/^[^[\]&lt;&gt;]*/, '$0 ')</span> as a named capture-group reference <span class="mono">$0</span>. However, <span class="mono">$0</span> is not special in <span class="mono">String.replace</span> (only <span class="mono">$$</span>, <span class="mono">$&amp;</span>, <span class="mono">$`</span>, <span class="mono">$'</span>, <span class="mono">$n</span>, <span class="mono">$&lt;name&gt;</span> are), and the regex has no capture groups.</p>
+      <div class="snippet">literal yargs placeholder: '$0 '<br>usage.ts:219 &rarr; substitutes $0 with base$0<br>yargs-factory.ts:1410 &rarr; /^\$0( |$)/</div>
+      <div class="pm-foot">
+        <span>Action: Resolved <strong style="color:var(--warn-text);">FALSE_POSITIVE</strong> via API</span>
+        <span>Source left untouched</span>
+      </div>
+    </article>
+
+    <article class="card pm bug">
+      <div class="card-head" style="margin-bottom:4px;">
+        <span class="pill ok">CAUGHT &amp; FIXED</span>
+        <span class="mono muted" style="font-size:11.5px;">AaKO96y2KEsU7_AK3ot5</span>
+      </div>
+      <h3 class="pm-title">typescript:S2871</h3>
+      <div class="muted" style="font-size:12.5px;"><span class="mono">NLagwal_WMD-NS</span> &middot; <span class="mono">src/recovery/workspace.ts:131</span> &middot; CRITICAL BUG &middot; 10min debt</div>
+      <p class="pm-body">Automatic Analysis caught a bare <span class="mono">.sort()</span> inside <span class="mono">inspectTicketChanges</span> on commit <span class="mono">ae7c60f</span>, flipping <span class="mono">main</span> from Green to Red on Reliability Rating (A &rarr; D). Fixed in 1 line with <span class="mono">localeCompare</span>.</p>
+      <div class="diff" aria-label="1-line fix diff for S2871">
+        <span class="diff-line diff-del">- const sortedChangedPaths = [...changedPaths].sort();</span>
+        <span class="diff-line diff-add">+ const sortedChangedPaths = [...changedPaths].sort((a, b) =&gt; a.localeCompare(b));</span>
+      </div>
+      <div class="pm-foot">
+        <span><span class="mono">ae7c60f</span> &rarr; <span class="mono">76865a2</span></span>
+        <span>Reliability <strong style="color:var(--err-text);">D</strong> &rarr; <strong style="color:var(--ok-text);">A</strong> &middot; 0 open issues</span>
+      </div>
+    </article>
+  </section>
+
+  <footer>
+    <div class="foot-links">
+      <a href="https://github.com/NLagwal/WMD-NS">NLagwal/WMD-NS</a>
+      <a href="https://github.com/NLagwal/yargs/pull/1">NLagwal/yargs PR #1</a>
+      <a href="../../runs/night-shift.log">runs/night-shift.log</a>
+      <a href="POST_MORTEM_AND_AUDIT.md">POST_MORTEM_AND_AUDIT.md</a>
+    </div>
+    <span>Zero external assets &middot; Self-contained static HTML &middot; Verified Shift #1 &amp; self-audit receipts</span>
+  </footer>
+</main>
+</body>
+</html>

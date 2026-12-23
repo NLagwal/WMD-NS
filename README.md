@@ -1,12 +1,12 @@
 # WMD-NS
 
-A zero-trust, crash-tested overnight maintenance runner. It turns a SonarQube Cloud issue backlog into policy-bounded, verified patches — and survives the machine dying under it with checkpoints, `--resume`, and an honest morning report.
+An overnight maintenance runner for SonarQube Cloud backlogs. Each cycle pulls real issues from SonarQube Cloud, a policy engine limits what may be patched, and a headless Tirion worker writes and verifies the fix. If the machine dies mid-shift, `--resume` reloads the checkpoint, skips finished tickets, and keeps the original deadline.
 
-Built for **WeMakeDevs Night Shift** (Dec 17–23, 2026). TypeScript, Node.js (`node:test`), Omega Core (`@future-agi/omega-core`), SonarQube Cloud API, and headless Tirion CLI configured with `opencode-go/deepseek-v4.1-flash` (low).
+Built for **WeMakeDevs Night Shift** (Dec 17–23, 2026) with TypeScript, Node.js (`node:test`), Omega Core (`@future-agi/omega-core`), the SonarQube Cloud API, and the headless Tirion CLI on `opencode-go/deepseek-v4.1-flash` (low).
 
-- **Repo:** https://github.com/NLagwal/WMD-NS
-- **SonarCloud:** https://sonarcloud.io/project/overview?id=NLagwal_WMD-NS (`NLagwal_WMD-NS` Quality Gate **OK**)
-- **Shift #1 Draft PR #1:** https://github.com/NLagwal/yargs/pull/1 (project `NLagwal_yargs`)
+- Repo: https://github.com/NLagwal/WMD-NS
+- SonarCloud: https://sonarcloud.io/project/overview?id=NLagwal_WMD-NS (`NLagwal_WMD-NS` Quality Gate **OK**)
+- Shift #1 Draft PR #1: https://github.com/NLagwal/yargs/pull/1 (project `NLagwal_yargs`)
 
 ## Architecture & Omega agent role flow
 
@@ -34,11 +34,15 @@ Omega AgentWorkflowRunner (5 nodes, named role handoffs)
         └─▶ --resume skips finished tickets, keeps the original deadline
 ```
 
-- **What authorizes a change:** only a real SonarQube Cloud issue, fetched fresh each cycle — never an LLM's opinion of the code.
-- **What bounds a change:** a policy engine enforced before and after every patch — max 5 files / 200 diff lines per patch, draft-PR-only, forbidden paths (`auth/`, `.env`, `.github/workflows/`, …).
-- **What happens when it dies:** every ticket is checkpointed atomically (per-ticket `patched` / `no_change` state plus shift metadata and deadline). `--resume` reloads the checkpoint, skips finished tickets, and re-pins the original deadline rather than granting a new one.
-- **Tirion is dual-use:** the same headless agent that built WMD-NS is the worker that executes every code fix at runtime (`src/config/model.ts`, `OMEGA_MODEL` / `OMEGA_MODEL_BASE_URL`).
-- **Log hygiene:** `scrubSecrets()` redacts `SONAR_TOKEN` / `GITHUB_TOKEN` / `GH_TOKEN` values, bearer headers and token query params; `NightshiftLogger` redacts `$HOME` paths before anything hits disk.
+Only a real SonarQube Cloud issue authorizes a change. Issues are fetched fresh each cycle, so the work queue never comes from the model's own opinion of the code.
+
+A policy engine runs before and after every patch: at most 5 files and 200 diff lines per patch, draft PRs only, and forbidden paths (`auth/`, `.env`, `.github/workflows/`, …).
+
+Each ticket is checkpointed atomically with its `patched` / `no_change` state, plus shift metadata and the deadline. `--resume` reloads that checkpoint, skips finished tickets, and keeps the original deadline instead of granting a new one.
+
+Tirion plays both roles here: the headless agent that built WMD-NS is also the worker that applies every fix at runtime (`src/config/model.ts`, `OMEGA_MODEL` / `OMEGA_MODEL_BASE_URL`).
+
+For logs, `scrubSecrets()` redacts `SONAR_TOKEN`, `GITHUB_TOKEN` and `GH_TOKEN` values, bearer headers and token query params. `NightshiftLogger` also redacts `$HOME` paths before anything hits disk.
 
 ## Quickstart
 
@@ -50,7 +54,7 @@ pnpm install
 pnpm typecheck && pnpm test
 ```
 
-Configure the environment using `.env.example` (all 8 variables documented there):
+The environment comes from the variables documented in `.env.example` (8 in total):
 
 | Variable | Required? | Purpose |
 | --- | --- | --- |
@@ -63,7 +67,7 @@ Configure the environment using `.env.example` (all 8 variables documented there
 | `GITHUB_TOKEN` | Optional | GitHub token for draft PR creation (scrubbed from logs) |
 | `GH_TOKEN` | Optional | Alternative GitHub CLI token name (scrubbed from logs) |
 
-Point it at a local clone of the target repo (e.g. `NLagwal_yargs`), dry-run first (plans all issues, patches nothing), then start a shift:
+Point the CLI at a local clone of the target repo (for example `NLagwal_yargs`). A dry run plans every issue without patching; then start a shift:
 
 ```bash
 pnpm tsx src/cli.ts --dry-run \
@@ -109,37 +113,42 @@ Post-Shift-1 hardening flags:
 | `--resume` | Reload the checkpoint, skip finished tickets, keep the original pinned deadline |
 | `--shift-hours <h>` | Shift length; on `--resume` the original deadline wins |
 
-Behavior highlights from the upgrades:
+What changed after Shift #1:
 
-- **Zero-diff classification:** a worker that exits `completed` with exit 0 but edits nothing is recorded as `no_change` (not `patched`), so `--resume` does not loop on it.
-- **Transient network retry:** `ingest_backlog` retries transient SonarCloud fetch failures (`fetch failed` / 5xx / timeout) with bounded exponential backoff honoring `AbortSignal` (default 3 retries); `phase=failed` logs include `preservedTickets=<N>`.
-- **PR Quality Gate honesty:** failing `conditions[]` entries are logged exactly (e.g. `new_coverage=0.0 vs LT 80`); the report records `PASSED` / `FAILED` / `NOT_COMPUTED`, and a PR is never marked ready for merge unless the Quality Gate returns `OK`.
+- A worker that exits `completed` with exit 0 but edits nothing is recorded as `no_change` (not `patched`), so `--resume` does not loop on it.
+- `ingest_backlog` retries transient SonarCloud fetch failures (`fetch failed` / 5xx / timeout) with bounded exponential backoff honoring `AbortSignal` (default 3 retries). `phase=failed` logs include `preservedTickets=<N>`.
+- Failing `conditions[]` entries are logged exactly (e.g. `new_coverage=0.0 vs LT 80`), and the report records `PASSED` / `FAILED` / `NOT_COMPUTED`. A PR is never marked ready for merge unless the Quality Gate returns `OK`.
 
-## Verified Shift #1 receipts
+## Verified Shift #1 results
 
-- **Run:** 23 cycles, **12/12 issues handled** — 11 real code patches + 1 correctly identified false positive at `lib/command.ts:733` (rule S6328, issue key `AaKEwihBNHQ0c_YxlYXq`, resolved as `FALSE_POSITIVE` via SonarQube API). Diff: **5 files changed, 73 insertions(+), 18 deletions(-)**.
-- **Branch & PR:** `nightwatch/shift-1` (base `1c05d04` → head `79e3b36`), Draft PR #1 at https://github.com/NLagwal/yargs/pull/1 — kept raw/unmodified as the honest Shift #1 audit trail.
-- **Crash-and-resume proof:** at 8:05 PM IST (14:35:18Z) the network dropped and the machine went down mid-shift. Resumed at ~8:51 PM IST with **6/12 patched tickets** intact in the checkpoint, original deadline pinned to 12:35 AM IST Dec 19 (epoch `1797620718406`), no duplicated work.
-- **Telemetry:** **3,007,992 tokens**, unpriced (no dollar cost claimed).
-- **PR #1 SonarCloud Quality Gate (`NLagwal_yargs`):** diff-only scan without LCOV (task `AaKOwFtfWjjalCENHQpV`) — 0 bugs, 0 vulnerabilities, 0 code smells, failed only `new_coverage=0.0%`; diff-only scan WITH LCOV (task `AaKO1-hrThlwnxbdS7sA`, 2026-12-19T15:07:24Z) — **OK**, Reliability A, Security A, Maintainability A, `new_coverage` **97.1%** (threshold LT 80), `new_duplicated_lines_density` 0.0%, `new_security_hotspots_reviewed` 100.0%.
-- **Post-Shift-1 self-audit:** commit `ae7c60f` (upgrades) was flagged by SonarCloud Automatic Analysis for `typescript:S2871` (bare `.sort()` in `src/recovery/workspace.ts:131`, issue `AaKO96y2KEsU7_AK3ot5`), flipping the WMD-NS Quality Gate red on Reliability (4 / D). Fixed in one line in commit `76865a2` (`.sort((a, b) => a.localeCompare(b))`). Current WMD-NS main (`76865a2`): `pnpm typecheck` pass, `pnpm test` **40/40 pass**, SonarCloud `NLagwal_WMD-NS` Quality Gate **OK**, Reliability A, Security A, Maintainability A, 0 open issues, 0 `TO_REVIEW` hotspots, `new_duplicated_lines_density` **2.9%** (threshold GT 3).
+Shift #1 ran 23 cycles and handled all 12 issues: 11 real code patches and one false positive at `lib/command.ts:733` (rule S6328, issue key `AaKEwihBNHQ0c_YxlYXq`), resolved as `FALSE_POSITIVE` through the SonarQube API. Total diff: 5 files changed, 73 insertions(+), 18 deletions(-).
+
+The work sits on branch `nightwatch/shift-1` (base `1c05d04`, head `79e3b36`). Draft PR #1 at https://github.com/NLagwal/yargs/pull/1 is left unmodified as the Shift #1 audit trail.
+
+Crash and resume: the network dropped at 8:05 PM IST (14:35:18Z) and the machine went down mid-shift. The run resumed around 8:51 PM IST with 6 of 12 patched tickets intact in the checkpoint. The original deadline stayed pinned to 12:35 AM IST on Dec 19 (epoch `1797620718406`) and no work was duplicated.
+
+Token telemetry: 3,007,992 tokens, recorded without a price because no verified cost rate exists.
+
+PR #1 SonarCloud Quality Gate (`NLagwal_yargs`): the first diff-only scan without LCOV (task `AaKOwFtfWjjalCENHQpV`) reported 0 bugs, 0 vulnerabilities and 0 code smells, and failed only `new_coverage=0.0%`. With LCOV (task `AaKO1-hrThlwnxbdS7sA`, 2026-12-19T15:07:24Z) it passed: Reliability A, Security A, Maintainability A, `new_coverage` 97.1% (threshold LT 80), `new_duplicated_lines_density` 0.0% and `new_security_hotspots_reviewed` 100.0%.
+
+Self-audit after Shift #1: SonarCloud Automatic Analysis flagged commit `ae7c60f` (the upgrades) for `typescript:S2871`, a bare `.sort()` in `src/recovery/workspace.ts:131` (issue `AaKO96y2KEsU7_AK3ot5`). That turned the WMD-NS Quality Gate red on Reliability (4 / D). Commit `76865a2` fixed it in one line with `.sort((a, b) => a.localeCompare(b))`. On WMD-NS main at `76865a2`, `pnpm typecheck` passes, `pnpm test` reports 40/40 pass, and the `NLagwal_WMD-NS` Quality Gate is OK with Reliability A, Security A, Maintainability A, 0 open issues, 0 `TO_REVIEW` hotspots and `new_duplicated_lines_density` 2.9% (threshold GT 3).
 
 ## Links & deliverables
 
-- `docs/deliverables/README_DRAFT.md` — source draft for this README and full quickstart.
-- `docs/deliverables/POST_MORTEM_AND_AUDIT.md` — Shift #1 post-mortem and read-only repo audit (AI-tool disclosure, `.env.example`, link checklist).
-- `docs/deliverables/DEMO_SCRIPT.md` — 3-minute demo script and judge reproduction walkthrough.
-- `docs/deliverables/FEEDBACK_NOTES.md` — Tirion + Omega feedback notes.
-- `docs/deliverables/SOCIAL_POSTS.md` — X / LinkedIn posts and pre-post checklist.
-- `runs/night-shift.log` — preserved Shift #1 night-shift log (kept unmodified as audit evidence).
+- `docs/deliverables/README_DRAFT.md`: source draft for this README and the full quickstart.
+- `docs/deliverables/POST_MORTEM_AND_AUDIT.md`: Shift #1 post-mortem and read-only repo audit (AI-tool disclosure, `.env.example`, link checklist).
+- `docs/deliverables/DEMO_SCRIPT.md`: 3-minute demo script and judge reproduction walkthrough.
+- `docs/deliverables/FEEDBACK_NOTES.md`: Tirion and Omega feedback notes.
+- `docs/deliverables/SOCIAL_POSTS.md`: X and LinkedIn posts, plus the pre-post checklist.
+- `runs/night-shift.log`: preserved Shift #1 log (unmodified, audit evidence).
 
-Unpublished submission links (demo video, social posts, feedback form) remain tracked as `[TODO_SUBMIT_DEMO_VIDEO]`, `[TODO_SUBMIT_SOCIAL_POSTS]`, `[TODO_SUBMIT_FEEDBACK_FORM]` in `docs/deliverables/POST_MORTEM_AND_AUDIT.md` §2.6.
+Still open: the demo video, social posts and feedback form, tracked as `[TODO_SUBMIT_DEMO_VIDEO]`, `[TODO_SUBMIT_SOCIAL_POSTS]` and `[TODO_SUBMIT_FEEDBACK_FORM]` in `docs/deliverables/POST_MORTEM_AND_AUDIT.md` §2.6.
 
 ## Known tradeoffs
 
-- **Outer sandbox:** `confineShell: "off"` around the Tirion worker (`src/workers/tirion.ts`) because `confineShell: "auto"` refused to create `~/.tirion/workspaces/` (os error 13). We rely on the inner container sandbox plus policy limits instead — this is the weakest layer and is stated plainly.
-- **Inner sandbox fallback:** yargs' `npm test` inside the worker hit bwrap permissions on `/run/containerd/containerd.sock`; local run 849 tests vs 848 passed + 1 skipped in the sandboxed run. Some tickets needed escalated test permissions.
-- **Token telemetry is unpriced:** 3,007,992 tokens reported per ticket and per run, with an empty price column rather than an invented cost rate.
-- **Resume hygiene:** deferred `planned` tickets and zero-diff `no_change` outcomes are kept distinct from finished tickets so they cannot poison `--resume` skipping.
+- Outer sandbox: `confineShell: "off"` wraps the Tirion worker (`src/workers/tirion.ts`) because `confineShell: "auto"` could not create `~/.tirion/workspaces/` (os error 13). The inner container sandbox and the policy limits still apply; this is the weakest layer of the setup.
+- Inner sandbox fallback: yargs' `npm test` inside the worker hit bwrap permissions on `/run/containerd/containerd.sock`. A local run executes 849 tests; the sandboxed run had 848 passed and 1 skipped. Some tickets needed escalated test permissions.
+- Token telemetry is unpriced: 3,007,992 tokens are reported per ticket and per run, and the price column stays empty instead of carrying an invented rate.
+- Resume hygiene: deferred `planned` tickets and zero-diff `no_change` outcomes stay distinct from finished tickets, so they cannot break `--resume` skipping.
 
-AI-tool disclosure: WMD-NS was built with Tirion (primary build tool and runtime patch worker, `opencode-go/deepseek-v4.1-flash` low), Omega (`@future-agi/omega-core` / `omega-sdk` / `omega-memory`) as the workflow engine, and Pi Agent for planning, documentation and deliverable drafting. License: MIT.
+AI-tool disclosure: WMD-NS was built with Tirion (primary build tool and runtime patch worker, `opencode-go/deepseek-v4.1-flash` low), Omega (`@future-agi/omega-core` / `omega-sdk` / `omega-memory`) as the workflow engine, and Pi Agent for planning, documentation and draft deliverables. License: MIT.

@@ -1,0 +1,300 @@
+/* COMETA / NightWatch — Drop-In Industrial Theme Override
+ * Zero DOM rewrite required for docs/deliverables/morning-report.html.
+ * Toggle dark tactical chassis via <html lang="en" data-theme="dark">.
+ */
+
+:root {
+  /* Core brand & reference palette (approx. visual sample from attached assets) */
+  --orange: #e86c00;
+  --orange-hot: #ff6200;
+  --cream: #f1ecd4;
+  --ice: #d9e0e7;
+  --armor: #f4f6f8;
+  --teal: #2f4a52;
+  --teal-deep: #22353b;
+  --charcoal: #1e2226;
+  --charcoal-2: #282d33;
+  --phosphor: #14e35f;
+  --ember: #e84a12;
+
+  /* LIGHT chassis (default — studio astronaut mode) */
+  --bg: var(--ice);
+  --surface: var(--armor);
+  --surface-2: #e7ecf1;
+  --border: #98a6b3;
+  --border-strong: var(--charcoal);
+  --text: #15191d;
+  --muted: #46545f;
+  --grid-line: rgba(47, 74, 82, 0.08);
+  --track: rgba(47, 74, 82, 0.16);
+
+  /* Accessible semantic tokens (also override inline style="color:var(...)") */
+  --ok: var(--phosphor);
+  --ok-text: #0a6e31;
+  --ok-soft: #d7f7e2;
+  --err: var(--ember);
+  --err-text: #b83206;
+  --err-soft: rgba(232, 74, 18, 0.11);
+  --warn: var(--orange);
+  --warn-text: #a14800;
+  --warn-soft: rgba(232, 108, 0, 0.12);
+  --accent: var(--teal);
+  --accent-text: var(--teal-deep);
+  --accent-soft: rgba(47, 74, 82, 0.12);
+
+  /* Code / terminal panel surface (always matte charcoal like the dark card) */
+  --term-bg: var(--charcoal);
+  --term-text: var(--cream);
+
+  /* Local zero-CDN font stacks (industrial condensed + strict mono) */
+  --display: "DIN Condensed", "Barlow Condensed", "Roboto Condensed",
+    "Liberation Sans Narrow", "Arial Narrow", system-ui, sans-serif;
+  --sans: "Inter", "IBM Plex Sans", "Liberation Sans", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "IBM Plex Mono", "Liberation Mono", ui-monospace, monospace;
+}
+
+/* DARK tactical chassis (night-ops astronaut mode) */
+:root[data-theme="dark"] {
+  --bg: #15181c;
+  --surface: #1e2226;
+  --surface-2: #262b31;
+  --border: #3d454e;
+  --border-strong: var(--orange);
+  --text: var(--cream);
+  --muted: #9aa6b2;
+  --grid-line: rgba(241, 236, 212, 0.045);
+  --track: rgba(241, 236, 212, 0.14);
+
+  --ok-text: #2df576;
+  --ok-soft: rgba(20, 227, 95, 0.14);
+  --err-text: #ff7a47;
+  --err-soft: rgba(232, 74, 18, 0.18);
+  --warn-text: #ffad54;
+  --warn-soft: rgba(232, 108, 0, 0.18);
+  --accent: var(--orange);
+  --accent-text: #ff9c42;
+  --accent-soft: rgba(232, 108, 0, 0.16);
+  --term-bg: #121518;
+}
+
+/* Drafting-grid backdrop (replaces generic radial SaaS glow) */
+body {
+  font-family: var(--sans);
+  color: var(--text);
+  background:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px),
+    var(--bg);
+  background-size: 28px 28px;
+}
+
+.wrap { max-width: 1220px; padding: 26px 24px 36px; }
+a { color: var(--warn-text); font-weight: 600; text-decoration: none; border-bottom: 1px solid transparent; }
+a:hover { border-bottom-color: currentColor; text-decoration: none; }
+
+/* Typography */
+.eyebrow {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--muted);
+}
+.hero h1 {
+  font-family: var(--display);
+  font-size: 54px;
+  line-height: 0.94;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  margin: 8px 0 10px;
+}
+.hero-sub { font-size: 14px; color: var(--muted); max-width: 68ch; }
+h2, .pm-title {
+  font-family: var(--display);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-weight: 800;
+}
+h2 { font-size: 20px; }
+.pm-title { font-size: 24px; letter-spacing: 0.02em; }
+.kpi-val, .tok-big, .donut-label strong {
+  font-family: var(--display);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+.kpi-val { font-size: 38px; line-height: 1; margin: 6px 0 4px; }
+.tok-big { font-size: 40px; }
+
+/* Chamfered hard-edged structural cards (zero bubbly SaaS corners) */
+.card, .kpi, .hero-stat {
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: 0;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%);
+  position: relative;
+}
+.card { padding: 18px 20px; }
+.card-head {
+  padding-bottom: 10px;
+  margin-bottom: 14px;
+  border-bottom: 1.5px solid var(--border);
+}
+
+/* Signature COMETA orange top accent bar on hero card & dark panel */
+.hero {
+  border-top: 5px solid var(--orange);
+  padding-top: 18px;
+  margin-bottom: 18px;
+}
+.hero-stat {
+  background: var(--charcoal);
+  color: var(--cream);
+  border: 2px solid var(--charcoal);
+  border-top: 5px solid var(--orange);
+  padding: 16px 20px;
+}
+.hero-stat .eyebrow,
+.hero-stat .muted,
+.hero-stat .g-box,
+.hero-stat .donut-label span { color: #a9b4bf; }
+.hero-stat .donut-label strong { color: var(--cream); font-size: 26px; }
+
+/* Crisp industrial registration ring around donut */
+.donut svg circle:first-child { stroke: rgba(241, 236, 212, 0.16) !important; stroke-width: 9; }
+.donut svg circle:last-child { stroke: var(--phosphor) !important; stroke-width: 9; stroke-linecap: butt !important; }
+.donut::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+  border: 1px dashed rgba(241, 236, 212, 0.28);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+/* KPI Strip — sharp vertical orange/phosphor status rails */
+.kpis { gap: 10px; margin-bottom: 16px; }
+.kpi { padding: 13px 14px; border-top: 3px solid var(--border-strong); }
+.kpi.accent-ok { border-top: 3px solid var(--teal); box-shadow: inset 0 4px 0 var(--phosphor); }
+.kpi.accent-warn { border-top: 3px solid var(--orange); }
+.kpi-sub { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+
+/* Hard-edged status badges matching style sheet board */
+.pill {
+  border-radius: 2px;
+  padding: 3px 8px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  border: 1.5px solid transparent;
+  background: var(--charcoal);
+  color: var(--cream);
+}
+.pill.ok { background: var(--teal); color: var(--phosphor); border-color: var(--teal-deep); }
+.pill.err { background: var(--charcoal); color: #ff6e26; border-color: var(--ember); }
+.pill.warn { background: var(--charcoal); color: var(--cream); border-color: var(--orange); }
+.pill.info { background: var(--orange); color: #121518; border-color: #b85200; }
+
+.chip {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 0;
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+/* Square industrial grade stamps */
+.g { border-radius: 0; font-family: var(--mono); font-weight: 800; width: 22px; height: 22px; }
+.g.a { background: var(--teal); color: var(--phosphor); border: 1px solid var(--phosphor); }
+.g.d { background: var(--charcoal); color: #ff6e26; border: 1px solid var(--ember); }
+
+/* Timeline + inline SVG track recolor */
+.track [stroke="#38bdf8"] { stroke: var(--teal); }
+.track [stroke="#f43f5e"] { stroke: var(--ember); }
+.track [stroke="#22c55e"] { stroke: var(--ok-text); }
+.track [fill="#38bdf8"] { fill: var(--teal); }
+.track [fill="#f43f5e"] { fill: var(--ember); }
+.track [fill="#f59e0b"] { fill: var(--orange); }
+.track [fill="#94a3b8"] { fill: var(--muted); }
+.track [fill="#22c55e"] { fill: var(--ok-text); }
+.track text[fill="#94a3b8"] { fill: var(--muted); font-weight: 700; }
+.track text[fill="#fda4af"] { fill: var(--err-text); font-weight: 700; }
+.track text[fill="#86efac"] { fill: var(--ok-text); font-weight: 700; }
+
+.tl::before { background: var(--border-strong); width: 1.5px; opacity: 0.45; }
+.tl li { border-radius: 0; }
+.tl li.crash {
+  background: var(--err-soft);
+  border: 1.5px solid var(--ember);
+  border-left: 4px solid var(--ember);
+}
+.tl-dot { border-radius: 0; transform: rotate(45deg); box-shadow: none; }
+.dot-start { background: var(--teal); }
+.dot-err { background: var(--ember); box-shadow: none; }
+.dot-warn { background: var(--orange); }
+.dot-idle { background: var(--muted); }
+.dot-ok { background: var(--phosphor); outline: 1px solid var(--teal-deep); }
+
+/* Segmented telemetry bars (no rounded capsules) */
+.tok-bar, .bar-track, .bar-fill { border-radius: 0; }
+.tok-bar {
+  height: 16px;
+  gap: 3px;
+  padding: 2px;
+  background: var(--charcoal);
+  border: 1.5px solid var(--charcoal);
+}
+.seg-in { background: var(--orange); }
+.seg-out { background: var(--phosphor); }
+.seg-rsn { background: var(--cream); }
+.swatch { border-radius: 0; width: 10px; height: 10px; border: 1px solid var(--charcoal); }
+.bar-track { height: 12px; background: var(--surface-2); border: 1px solid var(--border); }
+
+/* Matrix table */
+table.matrix th {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  color: var(--text);
+  border-bottom: 2px solid var(--border-strong);
+  background: var(--surface-2);
+  padding: 9px 10px;
+}
+table.matrix td { border-bottom: 1px solid var(--border); }
+table.matrix tbody tr:hover td { background: var(--surface-2); }
+
+/* Post-mortem incident cards + dark console snippets/diffs */
+.pm { border-top: 4px solid var(--border-strong); }
+.pm.fp { border-top-color: var(--orange); }
+.pm.bug { border-top-color: var(--phosphor); }
+.pm-body { color: var(--text); opacity: 0.92; }
+.snippet, .diff {
+  background: var(--term-bg);
+  color: var(--term-text);
+  border: 1.5px solid var(--charcoal);
+  border-left: 4px solid var(--orange);
+  border-radius: 0;
+  padding: 12px 14px;
+}
+.diff-line { border-radius: 0; }
+.diff-del { background: rgba(232, 74, 18, 0.24); color: #ffb499; }
+.diff-add { background: rgba(20, 227, 95, 0.18); color: #a7ffca; }
+
+/* Footer */
+footer {
+  border-top: 2px solid var(--border-strong);
+  font-family: var(--mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+@media print {
+  :root, :root[data-theme="dark"] { --bg: #fff; --surface: #fff; --text: #111; }
+  body { background: #fff; }
+  .card, .kpi, .hero-stat { clip-path: none; }
+}
